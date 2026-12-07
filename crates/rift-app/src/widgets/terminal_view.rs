@@ -12,8 +12,8 @@ use rift_term::{
     TerminalEngine, TerminalKey, TerminalPalette, ansi, cell,
 };
 
-const DEFAULT_FONT_SIZE: f32 = 14.0;
-const DEFAULT_LINE_HEIGHT: f32 = 1.28;
+use crate::config::CursorStylePref;
+
 const CANVAS_PADDING: f32 = 8.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -27,10 +27,6 @@ pub struct CellMetrics {
 }
 
 impl CellMetrics {
-    pub fn default_monospace() -> Self {
-        Self::measure(Font::MONOSPACE, DEFAULT_FONT_SIZE, DEFAULT_LINE_HEIGHT)
-    }
-
     pub fn measure(font: Font, font_size: f32, line_height: f32) -> Self {
         let paragraph = GraphicsParagraph::with_text(iced::advanced::Text {
             content: "MMMMMMMMMM",
@@ -129,6 +125,7 @@ pub struct TerminalView<'a> {
     pub metrics: CellMetrics,
     pub focused: bool,
     pub cursor_visible: bool,
+    pub cursor_style: CursorStylePref,
     pub search_matches: &'a [SearchMatch],
     pub active_match: Option<usize>,
 }
@@ -631,7 +628,19 @@ fn draw_terminal_cursor(frame: &mut Frame, view: &TerminalView<'_>) {
                 Stroke::default().with_color(cursor_color).with_width(1.2),
             );
         } else {
-            match cursor.shape {
+            let effective_shape = match cursor.shape {
+                ansi::CursorShape::Hidden => ansi::CursorShape::Hidden,
+                ansi::CursorShape::Beam => ansi::CursorShape::Beam,
+                ansi::CursorShape::Underline => ansi::CursorShape::Underline,
+                ansi::CursorShape::Block | ansi::CursorShape::HollowBlock => {
+                    match view.cursor_style {
+                        CursorStylePref::Block => ansi::CursorShape::Block,
+                        CursorStylePref::Beam => ansi::CursorShape::Beam,
+                        CursorStylePref::Underline => ansi::CursorShape::Underline,
+                    }
+                }
+            };
+            match effective_shape {
                 ansi::CursorShape::Beam => {
                     frame.fill_rectangle(
                         Point::new(cx, cy),

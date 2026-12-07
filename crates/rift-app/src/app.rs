@@ -12,23 +12,32 @@ use iced::keyboard::{self, Key, Modifiers, key::Named};
 use iced::mouse;
 use iced::widget::canvas::Cache;
 use iced::widget::{button, column, container, operation, text};
-use iced::{Alignment, Element, Length, Size, Subscription, Task, Theme, window};
+use iced::{Alignment, Element, Length, Size, Subscription, Task, Theme, system, window};
 use rift_pty::{PtyDimensions, PtySession, PtySpawnConfig, ShellProfile, detect_shells};
 use rift_term::{
     DEFAULT_COALESCE_INTERVAL, DEFAULT_SCROLLBACK_LINES, KeyModifiers, SearchMatch, TerminalEngine,
-    TerminalKey, TerminalPalette, encode_key, encode_paste,
+    TerminalKey, encode_key, encode_paste,
 };
 use rift_vault::{SecretString, Vault, VaultMeta};
 use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
+use crate::config::{
+    AppearanceConfig, CursorStylePref, ThemeMode, load_config, resolve_config_path,
+    resolve_themes_dir, save_config,
+};
 use crate::power::{
     CURSOR_BLINK_INTERVAL, PowerManager, active_tab_after_close, next_tab_index, prev_tab_index,
 };
+use crate::theme::{
+    RiftTheme, ThemePreview, ThemeSummary, ThemeVariant, build_theme_catalog,
+    load_theme_or_default, preview_for_summary,
+};
+use crate::views::appearance::{AppearancePanelProps, GalleryEntry, appearance_panel};
 use crate::views::unlock::{
-    self, LockViewProps, SetupViewProps, TEXT_MUTED, TabSummary, UnlockedViewProps,
-    confirm_input_id, current_password_input_id, password_input_id, search_input_id,
-    secondary_button_style, validate_setup_passwords,
+    self, LockViewProps, SetupViewProps, TabSummary, UnlockedViewProps, confirm_input_id,
+    current_password_input_id, password_input_id, search_input_id, secondary_button_style,
+    validate_setup_passwords,
 };
 use crate::widgets::terminal_view::{CellMetrics, TerminalAction, TerminalView, map_iced_key};
 
@@ -287,6 +296,7 @@ impl Hash for TerminalStreamKey {
 pub enum Message {
     VaultOpened(Result<(Arc<Vault>, bool), String>),
     ShellsDetected(Vec<ShellProfile>),
+    SystemThemeDetected(iced::theme::Mode),
     PasswordChanged(String),
     ConfirmChanged(String),
     ToggleShowPassword,
@@ -299,6 +309,15 @@ pub enum Message {
     ToggleLockOnSleep,
     ToggleSidebar,
     ToggleVaultPanel,
+    ToggleAppearancePanel,
+    SetThemeMode(ThemeMode),
+    SelectTheme(String),
+    ReloadCustomThemes,
+    SetFontFamily(String),
+    StepFontSize(f32),
+    SetLineHeight(f32),
+    SetCursorStyle(CursorStylePref),
+    ToggleCursorBlink,
     ToggleChangePassword,
     CurrentPasswordChanged(String),
     NewPasswordChanged(String),
@@ -347,6 +366,7 @@ impl fmt::Debug for Message {
         match self {
             Self::VaultOpened(res) => write!(f, "VaultOpened(ok={})", res.is_ok()),
             Self::ShellsDetected(shells) => write!(f, "ShellsDetected(count={})", shells.len()),
+            Self::SystemThemeDetected(mode) => write!(f, "SystemThemeDetected({mode:?})"),
             Self::PasswordChanged(_) => f.write_str("PasswordChanged([REDACTED])"),
             Self::ConfirmChanged(_) => f.write_str("ConfirmChanged([REDACTED])"),
             Self::ToggleShowPassword => f.write_str("ToggleShowPassword"),
@@ -359,6 +379,15 @@ impl fmt::Debug for Message {
             Self::ToggleLockOnSleep => f.write_str("ToggleLockOnSleep"),
             Self::ToggleSidebar => f.write_str("ToggleSidebar"),
             Self::ToggleVaultPanel => f.write_str("ToggleVaultPanel"),
+            Self::ToggleAppearancePanel => f.write_str("ToggleAppearancePanel"),
+            Self::SetThemeMode(m) => write!(f, "SetThemeMode({m:?})"),
+            Self::SelectTheme(name) => write!(f, "SelectTheme({name})"),
+            Self::ReloadCustomThemes => f.write_str("ReloadCustomThemes"),
+            Self::SetFontFamily(fam) => write!(f, "SetFontFamily({fam})"),
+            Self::StepFontSize(delta) => write!(f, "StepFontSize({delta})"),
+            Self::SetLineHeight(lh) => write!(f, "SetLineHeight({lh})"),
+            Self::SetCursorStyle(style) => write!(f, "SetCursorStyle({style:?})"),
+            Self::ToggleCursorBlink => f.write_str("ToggleCursorBlink"),
             Self::ToggleChangePassword => f.write_str("ToggleChangePassword"),
             Self::CurrentPasswordChanged(_) => f.write_str("CurrentPasswordChanged([REDACTED])"),
             Self::NewPasswordChanged(_) => f.write_str("NewPasswordChanged([REDACTED])"),
@@ -411,6 +440,14 @@ enum Screen {
 pub struct RiftApp {
     vault_path: PathBuf,
     vault_path_display: String,
+    config_path: PathBuf,
+    themes_dir: PathBuf,
+    themes_dir_display: String,
+    config: AppearanceConfig,
+    system_is_light: bool,
+    theme_catalog: Vec<ThemeSummary>,
+    gallery_previews: Vec<Option<ThemePreview>>,
+    active_theme: RiftTheme,
     vault: Option<Arc<Vault>>,
     screen: Screen,
     password: Zeroizing<String>,
@@ -418,6 +455,7 @@ pub struct RiftApp {
     show_password: bool,
     sidebar_open: bool,
     show_vault_panel: bool,
+    show_appearance_panel: bool,
     show_change_password: bool,
     current_password: Zeroizing<String>,
     new_password: Zeroizing<String>,
@@ -436,7 +474,6 @@ pub struct RiftApp {
     terminal_error: Option<String>,
     terminal_grid_hint: (usize, usize),
     metrics: CellMetrics,
-    palette: TerminalPalette,
     search_open: bool,
     search_query: String,
     search_case_sensitive: bool,
@@ -452,12 +489,31 @@ impl RiftApp {
         let vault_path_display = vault_path.display().to_string();
         let open_path = vault_path.clone();
 
+        // Plaintext config.toml loads before vault decryption so Lock/Setup screens are themed.
+        let config_path = resolve_config_path(&vault_path);
+        let themes_dir = resolve_themes_dir(&config_path);
+        let themes_dir_display = themes_dir.display().to_string();
+        let config = load_config(&config_path);
+        let theme_catalog = build_theme_catalog(&themes_dir);
+        let active_theme = load_theme_or_default(config.active_theme_name(false), &theme_catalog);
+        let metrics =
+            CellMetrics::measure(config.resolve_font(), config.font_size, config.line_height);
+        let cursor_blink = config.cursor_blink;
+
         let now_mono = Instant::now();
         let now_wall = SystemTime::now();
 
         let app = Self {
             vault_path,
             vault_path_display,
+            config_path,
+            themes_dir,
+            themes_dir_display,
+            config,
+            system_is_light: false,
+            theme_catalog,
+            gallery_previews: Vec::new(),
+            active_theme,
             vault: None,
             screen: Screen::Opening,
             password: Zeroizing::new(String::new()),
@@ -465,6 +521,7 @@ impl RiftApp {
             show_password: false,
             sidebar_open: true,
             show_vault_panel: false,
+            show_appearance_panel: false,
             show_change_password: false,
             current_password: Zeroizing::new(String::new()),
             new_password: Zeroizing::new(String::new()),
@@ -474,7 +531,7 @@ impl RiftApp {
             error: None,
             status_message: None,
             watchdog: IdleWatchdog::new(AutoLockTimeout::FiveMinutes, true, now_mono, now_wall),
-            power: PowerManager::new(true),
+            power: PowerManager::new(cursor_blink),
             last_seen_mouse_epoch: 0,
             shells: Vec::new(),
             next_session_id: 1,
@@ -485,8 +542,7 @@ impl RiftApp {
                 usize::from(PtyDimensions::DEFAULT.cols),
                 usize::from(PtyDimensions::DEFAULT.rows),
             ),
-            metrics: CellMetrics::default_monospace(),
-            palette: TerminalPalette::rift_dark(),
+            metrics,
             search_open: false,
             search_query: String::new(),
             search_case_sensitive: false,
@@ -519,7 +575,12 @@ impl RiftApp {
             Message::ShellsDetected,
         );
 
-        (app, Task::batch([open_vault, detect_shells_task]))
+        let system_theme_task = system::theme().map(Message::SystemThemeDetected);
+
+        (
+            app,
+            Task::batch([open_vault, detect_shells_task, system_theme_task]),
+        )
     }
 
     pub fn title(&self) -> String {
@@ -537,7 +598,42 @@ impl RiftApp {
     }
 
     pub fn theme(&self) -> Theme {
-        Theme::Dark
+        self.active_theme.iced_theme.clone()
+    }
+
+    fn apply_active_theme(&mut self) {
+        let target_name = self.config.active_theme_name(self.system_is_light);
+        if self.active_theme.name.eq_ignore_ascii_case(target_name) {
+            return;
+        }
+        self.active_theme = load_theme_or_default(target_name, &self.theme_catalog);
+        // Repaint ONLY the visible active tab once; hidden tabs pick up new colors on activation.
+        if let Some(tab) = self.active_tab_ref() {
+            tab.clear_all_caches();
+        }
+    }
+
+    fn persist_config(&self) {
+        if let Err(err) = save_config(&self.config_path, &self.config) {
+            tracing::warn!(error = %err, path = %self.config_path.display(), "failed to save config.toml");
+        }
+    }
+
+    fn rebuild_metrics(&mut self) {
+        self.metrics = CellMetrics::measure(
+            self.config.resolve_font(),
+            self.config.font_size,
+            self.config.line_height,
+        );
+        if let Some(tab) = self.active_tab_ref() {
+            tab.clear_all_caches();
+        }
+    }
+
+    fn ensure_gallery_previews(&mut self) {
+        if self.gallery_previews.len() != self.theme_catalog.len() {
+            self.gallery_previews = self.theme_catalog.iter().map(preview_for_summary).collect();
+        }
     }
 
     fn active_tab_ref(&self) -> Option<&TerminalTab> {
@@ -576,6 +672,7 @@ impl RiftApp {
         self.clear_change_password_inputs();
         self.show_password = false;
         self.show_vault_panel = false;
+        self.show_appearance_panel = false;
         self.show_change_password = false;
         self.search_open = false;
         self.busy = false;
@@ -808,6 +905,13 @@ impl RiftApp {
                 }
                 Task::none()
             }
+            Message::SystemThemeDetected(mode) => {
+                self.system_is_light = matches!(mode, iced::theme::Mode::Light);
+                if self.config.theme_mode == ThemeMode::System {
+                    self.apply_active_theme();
+                }
+                Task::none()
+            }
             Message::PasswordChanged(val) => {
                 self.password = Zeroizing::new(val);
                 self.error = None;
@@ -928,10 +1032,111 @@ impl RiftApp {
             }
             Message::ToggleVaultPanel => {
                 self.show_vault_panel = !self.show_vault_panel;
-                if !self.show_vault_panel {
+                if self.show_vault_panel {
+                    self.show_appearance_panel = false;
+                } else {
                     self.show_change_password = false;
                     self.clear_change_password_inputs();
                 }
+                Task::none()
+            }
+            Message::ToggleAppearancePanel => {
+                self.show_appearance_panel = !self.show_appearance_panel;
+                if self.show_appearance_panel {
+                    self.show_vault_panel = false;
+                    self.show_change_password = false;
+                    self.clear_change_password_inputs();
+                    self.ensure_gallery_previews();
+                }
+                Task::none()
+            }
+            Message::SetThemeMode(mode) => {
+                self.config.theme_mode = mode;
+                self.apply_active_theme();
+                self.persist_config();
+                if mode == ThemeMode::System {
+                    system::theme().map(Message::SystemThemeDetected)
+                } else {
+                    Task::none()
+                }
+            }
+            Message::SelectTheme(name) => {
+                if let Some(summary) = self
+                    .theme_catalog
+                    .iter()
+                    .find(|t| t.name.eq_ignore_ascii_case(&name))
+                {
+                    match summary.variant {
+                        ThemeVariant::Dark => {
+                            self.config.dark_theme = summary.name.clone();
+                            if self.config.theme_mode != ThemeMode::System || self.system_is_light {
+                                self.config.theme_mode = ThemeMode::Dark;
+                            }
+                        }
+                        ThemeVariant::Light => {
+                            self.config.light_theme = summary.name.clone();
+                            if self.config.theme_mode != ThemeMode::System || !self.system_is_light
+                            {
+                                self.config.theme_mode = ThemeMode::Light;
+                            }
+                        }
+                    }
+                    self.apply_active_theme();
+                    self.persist_config();
+                }
+                Task::none()
+            }
+            Message::ReloadCustomThemes => {
+                self.theme_catalog = build_theme_catalog(&self.themes_dir);
+                self.gallery_previews.clear();
+                self.ensure_gallery_previews();
+                let current_name = self
+                    .config
+                    .active_theme_name(self.system_is_light)
+                    .to_owned();
+                self.active_theme = load_theme_or_default(&current_name, &self.theme_catalog);
+                if let Some(tab) = self.active_tab_ref() {
+                    tab.clear_all_caches();
+                }
+                Task::none()
+            }
+            Message::SetFontFamily(family) => {
+                self.config.font_family = family;
+                self.config = self.config.clone().normalized();
+                self.rebuild_metrics();
+                self.persist_config();
+                Task::none()
+            }
+            Message::StepFontSize(delta) => {
+                self.config.font_size += delta;
+                self.config = self.config.clone().normalized();
+                self.rebuild_metrics();
+                self.persist_config();
+                Task::none()
+            }
+            Message::SetLineHeight(lh) => {
+                self.config.line_height = lh;
+                self.config = self.config.clone().normalized();
+                self.rebuild_metrics();
+                self.persist_config();
+                Task::none()
+            }
+            Message::SetCursorStyle(style) => {
+                self.config.cursor_style = style;
+                if let Some(tab) = self.active_tab_ref() {
+                    tab.cursor_cache.clear();
+                }
+                self.persist_config();
+                Task::none()
+            }
+            Message::ToggleCursorBlink => {
+                self.config.cursor_blink = !self.config.cursor_blink;
+                self.power
+                    .set_cursor_blink_enabled(self.config.cursor_blink);
+                if let Some(tab) = self.active_tab_ref() {
+                    tab.cursor_cache.clear();
+                }
+                self.persist_config();
                 Task::none()
             }
             Message::ToggleChangePassword => {
@@ -1112,8 +1317,6 @@ impl RiftApp {
                 Task::none()
             }
             Message::CloseRequested(id) => {
-                // Explicitly shut down every PTY tab and wipe vault keys BEFORE the Tokio
-                // runtime begins dropping, so ConPTY/Unix blocking readers unblock immediately.
                 self.active_tab = None;
                 for tab in self.tabs.drain(..) {
                     tab.shutdown();
@@ -1128,7 +1331,6 @@ impl RiftApp {
             Message::CursorBlinkTick => {
                 self.power.on_blink_tick();
                 if let Some(tab) = self.active_tab_ref() {
-                    // Only redraw the tiny cursor rectangle; never invalidate grid_cache!
                     tab.cursor_cache.clear();
                 }
                 Task::none()
@@ -1323,6 +1525,10 @@ impl RiftApp {
     pub fn subscription(&self) -> Subscription<Message> {
         let mut subs = vec![window::close_requests().map(Message::CloseRequested)];
 
+        if self.config.theme_mode == ThemeMode::System {
+            subs.push(system::theme_changes().map(Message::SystemThemeDetected));
+        }
+
         if self.busy {
             subs.push(
                 iced::time::every(Duration::from_millis(SPINNER_TICK_MS))
@@ -1339,9 +1545,6 @@ impl RiftApp {
                             .map(|_| Message::WatchdogTick),
                     );
                 }
-                // Subscribe ONLY to the single active visible tab, and ONLY while the window
-                // is focused & not minimized. Hidden tabs keep updating their grid offscreen
-                // with zero UI repaints.
                 if let Some(tab) = self.active_tab_ref()
                     && !tab.exited
                     && self.power.should_schedule_terminal_redraws(true)
@@ -1373,9 +1576,12 @@ impl RiftApp {
     }
 
     pub fn view(&self) -> Element<'_, Message> {
+        let ui = self.active_theme.ui;
+
         match &self.screen {
-            Screen::Opening => unlock::opening_view(self.spinner_tick, self.error.as_deref()),
+            Screen::Opening => unlock::opening_view(ui, self.spinner_tick, self.error.as_deref()),
             Screen::Setup => unlock::setup_view(SetupViewProps {
+                ui,
                 vault_path: &self.vault_path_display,
                 password: self.password.as_str(),
                 confirm: self.confirm_password.as_str(),
@@ -1385,6 +1591,7 @@ impl RiftApp {
                 error: self.error.as_deref(),
             }),
             Screen::Locked { reason } => unlock::lock_view(LockViewProps {
+                ui,
                 vault_path: &self.vault_path_display,
                 password: self.password.as_str(),
                 show_password: self.show_password,
@@ -1409,15 +1616,38 @@ impl RiftApp {
                     })
                     .collect();
 
+                let appearance_el = if self.show_appearance_panel {
+                    let entries: Vec<GalleryEntry<'_>> = self
+                        .theme_catalog
+                        .iter()
+                        .enumerate()
+                        .map(|(idx, summary)| GalleryEntry {
+                            summary,
+                            preview: self.gallery_previews.get(idx).copied().flatten(),
+                        })
+                        .collect();
+                    Some(appearance_panel(AppearancePanelProps {
+                        ui,
+                        config: &self.config,
+                        active_theme_name: &self.active_theme.name,
+                        active_theme_variant: self.active_theme.variant.label(),
+                        gallery: entries,
+                        themes_dir_display: &self.themes_dir_display,
+                    }))
+                } else {
+                    None
+                };
+
                 let terminal_el: Element<'_, Message> = if let Some(tab) = self.active_tab_ref() {
                     TerminalView {
                         engine: &tab.engine,
                         grid_cache: &tab.grid_cache,
                         cursor_cache: &tab.cursor_cache,
-                        palette: &self.palette,
+                        palette: &self.active_theme.terminal,
                         metrics: self.metrics,
                         focused: terminal_focused,
                         cursor_visible,
+                        cursor_style: self.config.cursor_style,
                         search_matches: &self.search_matches,
                         active_match: self.search_active_match,
                     }
@@ -1425,10 +1655,12 @@ impl RiftApp {
                 } else {
                     container(
                         column![
-                            text("No open terminal tabs").size(16).color(TEXT_MUTED),
+                            text("No open terminal tabs").size(16).color(ui.text_muted),
                             button(text("Open Default Shell (Ctrl+Shift+T)").size(13))
                                 .padding([8, 16])
-                                .style(secondary_button_style)
+                                .style(move |theme, status| {
+                                    secondary_button_style(ui, theme, status)
+                                })
                                 .on_press(Message::NewDefaultTab),
                         ]
                         .spacing(12)
@@ -1443,12 +1675,14 @@ impl RiftApp {
 
                 unlock::unlocked_view(
                     UnlockedViewProps {
+                        ui,
                         vault_id: &meta.vault_id,
                         vault_path: &self.vault_path_display,
                         auto_lock: self.watchdog.timeout,
                         lock_on_sleep: self.watchdog.lock_on_sleep,
                         sidebar_open: self.sidebar_open,
                         show_vault_panel: self.show_vault_panel,
+                        show_appearance_panel: self.show_appearance_panel,
                         show_change_password: self.show_change_password,
                         current_password: self.current_password.as_str(),
                         new_password: self.new_password.as_str(),
@@ -1469,6 +1703,7 @@ impl RiftApp {
                         active_tab_exited: self.active_tab_ref().is_some_and(|t| t.exited),
                         terminal_error: self.terminal_error.as_deref(),
                     },
+                    appearance_el,
                     terminal_el,
                 )
             }
@@ -1856,7 +2091,6 @@ mod tests {
 
     #[test]
     fn key_classifier_routes_tabs_sidebar_shortcuts_and_isolates_vault_inputs() {
-        // Tab & sidebar keyboard navigation.
         assert_eq!(
             classify_unlocked_key(
                 &Key::Character("t".into()),
@@ -1923,8 +2157,6 @@ mod tests {
             ),
             UnlockedKeyAction::ToggleSidebar
         );
-
-        // Ctrl+B (without Shift) passes to terminal so tmux prefix still works!
         assert_eq!(
             classify_unlocked_key(
                 &Key::Character("b".into()),
@@ -1942,8 +2174,6 @@ mod tests {
                 }
             )
         );
-
-        // Ctrl+F opens search; Ctrl+Shift+L locks vault; Ctrl+L passes to terminal.
         assert_eq!(
             classify_unlocked_key(
                 &Key::Character("f".into()),
@@ -1983,8 +2213,6 @@ mod tests {
                 }
             )
         );
-
-        // Password input open MUST block forwarding keys to terminal!
         assert_eq!(
             classify_unlocked_key(
                 &Key::Character("s".into()),
@@ -1996,8 +2224,6 @@ mod tests {
             ),
             UnlockedKeyAction::None
         );
-
-        // Escape closes search when open, or forwards to terminal otherwise.
         assert_eq!(
             classify_unlocked_key(
                 &Key::Named(Named::Escape),
@@ -2020,8 +2246,6 @@ mod tests {
             ),
             UnlockedKeyAction::SendKey(TerminalKey::Escape, KeyModifiers::default())
         );
-
-        // Ctrl+Shift+C copies selection, Ctrl+Shift+V pastes clipboard.
         assert_eq!(
             classify_unlocked_key(
                 &Key::Character("c".into()),

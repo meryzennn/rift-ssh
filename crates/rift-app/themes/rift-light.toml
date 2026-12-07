@@ -1,0 +1,43 @@
+[meta]
+name = "Rift Light"
+variant = "light"
+
+[ui]
+background = "#f6f8fb"
+text = "#1b2230"
+primary = "#2b62d9"
+success = "#148753"
+warning = "#b87409"
+danger = "#cc2f42"
+
+[colors.primary]
+background = "#f6f8fb"
+foreground = "#1b2230"
+
+[colors.cursor]
+cursor = "#2b62d9"
+text = "#f6f8fb"
+
+[colors.selection]
+background = "#cfe0fc"
+text = "#1b2230"
+
+[colors.normal]
+black = "#1b2230"
+red = "#cc2f42"
+green = "#148753"
+yellow = "#a66706"
+blue = "#2b62d9"
+magenta = "#7e3ff2"
+cyan = "#0b7a8c"
+white = "#d8dee9"
+
+[colors.bright]
+black = "#5c677d"
+red = "#e0485a"
+green = "#1fa166"
+yellow = "#c47d0e"
+blue = "#4277eb"
+magenta = "#9661ff"
+cyan = "#1795aa"
+white = "#ffffff"

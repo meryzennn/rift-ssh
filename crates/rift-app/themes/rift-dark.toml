@@ -1,0 +1,43 @@
+[meta]
+name = "Rift Dark"
+variant = "dark"
+
+[ui]
+background = "#13161d"
+text = "#e6ebf5"
+primary = "#5b8ef4"
+success = "#3dd68c"
+warning = "#f2b84b"
+danger = "#f26b7a"
+
+[colors.primary]
+background = "#13161d"
+foreground = "#e6ebf5"
+
+[colors.cursor]
+cursor = "#5b8ef4"
+text = "#13161d"
+
+[colors.selection]
+background = "#2d4573"
+text = "#e6ebf5"
+
+[colors.normal]
+black = "#1c202b"
+red = "#f26b7a"
+green = "#3dd68c"
+yellow = "#f2b84b"
+blue = "#5b8ef4"
+magenta = "#bb86fc"
+cyan = "#56d4dd"
+white = "#d0d7e5"
+
+[colors.bright]
+black = "#4b556b"
+red = "#ff8593"
+green = "#63e6a8"
+yellow = "#ffcf6e"
+blue = "#7ca8ff"
+magenta = "#d2a6ff"
+cyan = "#7de6ed"
+white = "#f4f7fc"
