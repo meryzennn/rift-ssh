@@ -1,6 +1,6 @@
 # RiftSSH
 
-**A 100% Pure Rust, native, local-first SSH, SFTP, and multi-protocol terminal client engineered for ultra-low CPU and RAM usage.**
+**A native Rust, local-first SSH, SFTP, and multi-protocol terminal client (no Electron, no WebView, no JS runtime) engineered for ultra-low CPU and RAM usage.**
 
 RiftSSH targets feature parity with Termius Premium without Electron, WebView2, Chromium, or a JavaScript runtime. It runs as a single native binary across Windows, macOS, and Linux, using `iced` (`wgpu` + `tiny-skia` fallback) and `alacritty_terminal` for event-driven GPU rendering, a Zero-Knowledge local vault, and Bring Your Own Sync (BYO-Sync).
 
@@ -27,8 +27,8 @@ Every crate and UI decision is bound by strict release-build resource targets:
 ## Planned Feature Highlights
 
 - **Zero-Knowledge Vault & BYO-Sync:** Local encrypted SQLite vault (`Argon2id` KDF with immediate memory release + `XChaCha20-Poly1305` AEAD + `zeroize`), idle auto-lock, native biometrics (Windows Hello, macOS Touch ID, Linux Secret Service/Polkit), and encrypted Bring Your Own Sync over Private Git, S3/R2/MinIO, WebDAV, or local/cloud folders.
-- **Native Pure Rust Terminal:** `alacritty_terminal` rendered directly on `iced` (`wgpu` with `tiny-skia` software fallback), TrueColor, Nerd Font glyphs, bounded scrollback (default 5,000 lines), regex search (`Ctrl/Cmd+F`), recursive horizontal/vertical split panes, broadcast input with `PROD` guardrails, and streaming asciinema v2 (`.cast`) recording.
-- **Pure Rust SSH Engine (`russh`):** Password, Public Key (`Ed25519`, `ECDSA`, `RSA`), Passphrase, Keyboard-Interactive (2FA/PAM), Certificates, FIDO2/YubiKey, OS SSH Agent integration/forwarding, multi-hop `ProxyJump` chaining, strict TOFU `known_hosts` verification with blocking MITM alerts, and auto-reconnect.
+- **Native Rust Terminal:** `alacritty_terminal` rendered directly on `iced` (`wgpu` with `tiny-skia` software fallback), TrueColor, Nerd Font glyphs, bounded scrollback (default 5,000 lines), regex search (`Ctrl/Cmd+F`), recursive horizontal/vertical split panes, broadcast input with `PROD` guardrails, and streaming asciinema v2 (`.cast`) recording.
+- **Native Async SSH Engine (`russh`):** Password, Public Key (`Ed25519`, `ECDSA`, `RSA`), Passphrase, Keyboard-Interactive (2FA/PAM), Certificates, FIDO2/YubiKey, OS SSH Agent integration/forwarding, multi-hop `ProxyJump` chaining, strict TOFU `known_hosts` verification with blocking MITM alerts, and auto-reconnect.
 - **Dual-Pane Streaming SFTP:** Local-to-Remote and Remote-to-Remote transfers using fixed 64-256 KB reusable chunk buffers (constant RAM for multi-GB files), concurrent queue controls, visual `chmod` editor, and Live Remote Editing via OS-native file watching (`notify`).
 - **Visual Port Forwarding:** Local (`-L`), Remote (`-R`), and Dynamic SOCKS5 (`-D`) tunnels visualized on a native `iced::widget::Canvas` node-and-edge graph with live atomic RX/TX counters.
 - **Snippets & Multi-Host Execution:** Folder-organized snippets with `{{var:default}}` templates and parallel execution across selected hosts or tags.
@@ -61,7 +61,7 @@ For the full crate layout, rendering pipeline, key hierarchy, and SQLite schema,
 
 RiftSSH is built sequentially across six phases (tracked in [docs/ROADMAP.md](docs/ROADMAP.md)):
 
-1. **Phase 1:** Pure Rust workspace, Zero-Knowledge Vault, unlock screen, and native local terminal.
+1. **Phase 1:** Native Rust workspace, Zero-Knowledge Vault, unlock screen, and native local terminal.
 2. **Phase 2:** Core SSH engine, Host/Group CRUD, SSH Key Manager, OS Agent, Split Panes, Command Palette, `.cast` recorder.
 3. **Phase 3:** Dual-Pane Streaming SFTP Manager & Live Remote Editing.
 4. **Phase 4:** Multi-hop Jump Hosts, Visual Port Forwarding Canvas, Snippets, and Broadcast Input.
@@ -83,7 +83,7 @@ rift-ssh/
 │   └── PULL_REQUEST_TEMPLATE.md
 └── docs/
     ├── SPEC.md                # Full product specification
-    ├── ARCHITECTURE.md        # Pure Rust technical architecture & SQLite schema
+    ├── ARCHITECTURE.md        # Native Rust technical architecture & SQLite schema
     ├── ROADMAP.md             # Phased execution plan & acceptance criteria
     ├── CONTRIBUTING.md        # Commit conventions, branching & pre-push checks
     └── devlog/                # Per-task development logs

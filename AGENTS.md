@@ -6,11 +6,11 @@ This file defines the operational rules, architectural boundaries, strict CPU/RA
 
 ## 1. Project Mission
 
-**RiftSSH** is a **100% Pure Rust**, native, local-first, cross-platform (Windows, macOS, Linux) SSH, SFTP, and multi-protocol terminal client designed to deliver feature parity with **Termius Premium** while maintaining **ultra-low CPU and RAM usage** (no Electron, no WebView2, no Chromium, no JavaScript runtime).
+**RiftSSH** is a native Rust, local-first, cross-platform (Windows, macOS, Linux) SSH, SFTP, and multi-protocol terminal client designed to deliver feature parity with **Termius Premium** while maintaining **ultra-low CPU and RAM usage** (no Electron, no WebView2, no Chromium, no JavaScript runtime).
 
 Read all accompanying specification documents before writing code:
 1. `docs/SPEC.md` — Complete product feature specification and strict resource budgets.
-2. `docs/ARCHITECTURE.md` — Pure Rust GUI (`iced` + `alacritty_terminal`), crate choices, memory/CPU rules, cryptography, and SQLite schema.
+2. `docs/ARCHITECTURE.md` — Native Rust GUI (`iced` + `alacritty_terminal`), crate choices, memory/CPU rules, cryptography, and SQLite schema.
 3. `docs/ROADMAP.md` — Phased execution checklist and acceptance criteria.
 4. `docs/CONTRIBUTING.md` — Commit conventions, branching strategy, and pre-push checks.
 5. `docs/devlog/README.md` — Chronological development log index and entry format.
@@ -31,7 +31,7 @@ Every architectural and implementation decision MUST obey these hard limits:
 | **Stripped Native Binary Size** | **< 15 MB** |
 
 ### Mandatory Low-CPU & Low-RAM Coding Rules
-1. **Zero WebView / Zero JS Runtime:** The entire app (UI + terminal + node graphs) MUST be 100% Pure Rust using `iced` (`wgpu` with `tiny-skia` CPU fallback) and `alacritty_terminal`.
+1. **Zero WebView / Zero JS Runtime:** The entire app (UI + terminal + node graphs) MUST be built natively in Rust using `iced` (`wgpu` with `tiny-skia` CPU fallback) and `alacritty_terminal` — no Electron, no WebView2/WebKitGTK, and no JavaScript runtime.
 2. **Strictly Event-Driven Rendering:** NEVER run an unconditional 60 FPS tick/subscription loop. Trigger UI repaints ONLY when:
    - Terminal grid cells are marked dirty by incoming PTY/SSH bytes,
    - User keyboard/mouse events occur, or

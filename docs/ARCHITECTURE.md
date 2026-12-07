@@ -1,12 +1,12 @@
-# ARCHITECTURE.md — RiftSSH Pure Rust Technical Architecture
+# ARCHITECTURE.md — RiftSSH Native Rust Technical Architecture
 
-This document defines the **100% Pure Rust** workspace architecture, native GUI rendering pipeline (`iced` + `alacritty_terminal`), CPU/RAM optimization strategy, Zero-Knowledge Cryptography, SQLite schema, and BYO-Sync protocol for **RiftSSH**.
+This document defines the native Rust workspace architecture (no Electron, no WebView, no JS runtime), native GUI rendering pipeline (`iced` + `alacritty_terminal`), CPU/RAM optimization strategy, Zero-Knowledge Cryptography, SQLite schema, and BYO-Sync protocol for **RiftSSH**.
 
 ---
 
-## 1. Why 100% Pure Rust (No Electron / No WebView)?
+## 1. Why Native Rust (No Electron / No WebView / No JS Runtime)?
 
-WebView-based desktop stacks (Electron or Tauri + WebView2/WebKitGTK) spawn multiple browser subprocesses and a JavaScript runtime, consuming **120–300+ MB RAM** even when idle. By building the entire application in **Pure Rust** using **`iced`** and **`alacritty_terminal`**:
+WebView-based desktop stacks (Electron or Tauri + WebView2/WebKitGTK) spawn multiple browser subprocesses and a JavaScript runtime, consuming **120–300+ MB RAM** even when idle. By building the entire application natively in **Rust** using **`iced`** and **`alacritty_terminal`** (with focused C dependencies only where warranted, such as SQLite, `mimalloc`, and `aws-lc-rs`):
 
 - **Single native process:** ~25–40 MB RAM at rest.
 - **Event-driven GPU rendering:** 0.0% CPU when idle; no DOM diffing, no GC pauses, no IPC JSON serialization overhead.
@@ -18,7 +18,7 @@ WebView-based desktop stacks (Electron or Tauri + WebView2/WebKitGTK) spawn mult
 
 ```text
 +-----------------------------------------------------------------------------+
-|                    NATIVE PURE RUST GUI (rift-app / iced)                   |
+|                      NATIVE RUST GUI (rift-app / iced)                      |
 |   Single Native Process — wgpu (DX12/Metal/Vulkan) + tiny-skia fallback     |
 |  +------------------+  +---------------------+  +------------------------+  |
 |  | Command Palette  |  | Native Terminal     |  | Dual-Pane SFTP, Vault, |  |
@@ -83,7 +83,7 @@ riftssh/
 │   ├── rift-import/               # ~/.ssh/config, PuTTY, Tailscale JSON, Docker on-demand discovery
 │   ├── rift-sync/                 # BYO-Sync adapters (Git, S3/R2, WebDAV, Folder) & LWW merge engine
 │   ├── rift-ai/                   # On-demand BYOK (OpenAI/Anthropic/Gemini) & local Ollama client
-│   └── rift-app/                  # Native Pure Rust desktop GUI binary (iced)
+│   └── rift-app/                  # Native Rust desktop GUI binary (iced)
 │       ├── Cargo.toml
 │       └── src/
 │           ├── main.rs            # mimalloc setup, bounded Tokio runtime, iced application launch
@@ -112,12 +112,12 @@ riftssh/
 
 | Domain | Crate(s) | Purpose |
 | :--- | :--- | :--- |
-| Native GUI | `iced` (`wgpu`, `tiny-skia`, `tokio`, `canvas`, `advanced`) | Pure Rust cross-platform GUI with event-driven rendering & low RAM |
+| Native GUI | `iced` (`wgpu`, `tiny-skia`, `tokio`, `canvas`, `advanced`) | Native Rust cross-platform GUI with event-driven rendering & low RAM |
 | Memory Allocator | `mimalloc` | Low-fragmentation global allocator that promptly releases freed pages to OS |
 | Terminal Emulation | `alacritty_terminal`, `vte` | Battle-tested VT100/ANSI/TrueColor parser & bounded grid state |
 | Fuzzy Search | `nucleo-matcher` | Zero-allocation microsecond fuzzy search for Command Palette (`Ctrl+K`) |
 | Async Runtime | `tokio`, `tokio-util`, `bytes`, `parking_lot` | Bounded worker pool (max 4 threads), zero-overhead mutexes, reusable buffers |
-| SSH & SFTP | `russh`, `russh-sftp`, `ssh-key` | Pure Rust async SSHv2, multi-hop channel forwarding, Ed25519/ECDSA/RSA/FIDO2 |
+| SSH & SFTP | `russh`, `russh-sftp`, `ssh-key` | Native async SSHv2, multi-hop channel forwarding, Ed25519/ECDSA/RSA/FIDO2 |
 | Local & Serial | `portable-pty`, `serialport` | Cross-OS ConPTY/Unix PTY and serial port I/O |
 | Database | `sqlx` (`sqlite`, `macros`, `migrate`) | Async SQLite with strict 4 MB page cache cap & FTS5 command history |
 | Cryptography | `argon2`, `chacha20poly1305`, `rand`, `zeroize`, `sha2`, `base64` | Zero-Knowledge vault encryption, memory wiping, key fingerprinting |
@@ -125,7 +125,7 @@ riftssh/
 | File Watching | `notify` | Event-driven OS file watcher for SFTP "Edit in Local Editor" |
 | Config Import | `ssh2-config`, `serde`, `serde_json` | Parsing `~/.ssh/config`, Tailscale JSON, Docker CLI output |
 | Settings & Themes | `toml`, `plist` | `config.toml`, theme files, iTerm2 `.itermcolors` import |
-| BYO-Sync & AI | `reqwest` (`rustls-tls`), `git2` (or CLI git), `object_store` | Zero-OpenSSL-bloat TLS via `rustls` for S3/WebDAV/BYOK/Ollama |
+| BYO-Sync & AI | `reqwest` (`rustls-tls`), `gix` (or `git` CLI), `object_store` | Zero-OpenSSL-bloat TLS via `rustls` for S3/WebDAV/BYOK/Ollama; Git sync via `gix` or `git` CLI |
 | Error & Logs | `thiserror`, `tracing`, `tracing-subscriber` | Structured domain errors and redacted diagnostics |
 
 ---

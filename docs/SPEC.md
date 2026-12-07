@@ -1,9 +1,9 @@
 # SPEC.md — RiftSSH Product Specification (Ultra-Low CPU & RAM Edition)
 
 **Product Name:** RiftSSH  
-**Category:** 100% Pure Rust Native Cross-Platform SSH, SFTP & Multi-Protocol Terminal Client  
+**Category:** Native Rust Cross-Platform SSH, SFTP & Multi-Protocol Terminal Client (No Electron / No WebView / No JS Runtime)  
 **Target Platforms:** Windows 10/11 (x64/ARM64), macOS 13+ (Apple Silicon & Intel), Linux (x64/ARM64 — AppImage, DEB, RPM, Arch)  
-**Core Positioning:** Full feature parity with **Termius Premium**, engineered in **100% Pure Rust** (zero Electron, zero WebView2, zero JS overhead) for ultra-low CPU usage (<0.5% idle), tiny memory footprint (<40 MB RAM idle), instant startup (<300 ms), strict local-first privacy, and free **Bring Your Own Sync (BYO-Sync)**.
+**Core Positioning:** Full feature parity with **Termius Premium**, engineered natively in **Rust** (no Electron, no WebView2, no JavaScript runtime) for ultra-low CPU usage (<0.5% idle), tiny memory footprint (<40 MB RAM idle), instant startup (<300 ms), strict local-first privacy, and free **Bring Your Own Sync (BYO-Sync)**.
 
 ---
 
@@ -25,7 +25,7 @@
   - Conflict resolution via per-entity logical timestamps + tombstones for safe deletion sync.
 
 ### 1.2 Native Terminal Engine & Workspace
-- **Pure Rust Terminal (`alacritty_terminal` + `iced`):**
+- **Native Rust Terminal (`alacritty_terminal` + `iced`):**
   - Native GPU-accelerated rendering via `wgpu` (DirectX 12 / Metal / Vulkan) with automatic `tiny-skia` software fallback on headless/older GPUs.
   - **Event-Driven Rendering:** 0% CPU when idle; dirty-cell damage tracking with 60Hz frame-pacing cap during high-throughput output.
   - Full TrueColor (24-bit), Unicode/emoji, Nerd Font glyph rendering, and bounded ring-buffer scrollback (default 5,000 lines, configurable).
@@ -42,7 +42,7 @@
   - **Session Recording & Replay:** Stream directly to disk in standard **asciinema v2 (`.cast`)** format with minimal memory overhead.
 
 ### 1.3 SSH Engine & Authentication
-- **Pure Rust Async SSH (`russh`):**
+- **Native Async SSH (`russh`):**
   - Authentication methods: Password, Public Key (`Ed25519`, `ECDSA`, `RSA`), Passphrase-protected keys, Keyboard-Interactive (2FA/PAM), SSH Certificates, and **FIDO2 / YubiKey** (`sk-ssh-ed25519`, `sk-ecdsa`).
   - **SSH Agent Integration:** Authenticate and forward via local OS SSH agents (Windows OpenSSH Named Pipe, Pageant, macOS/Linux `SSH_AUTH_SOCK`).
 - **Jump Host / Bastion Chaining:**
