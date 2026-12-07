@@ -74,7 +74,9 @@ rift-ssh/
 │   └── workflows/
 │       └── ci.yml
 ├── Cargo.toml                     # Cargo workspace root + release size/speed profile
+├── clippy.toml                    # Allow unwrap/expect in tests only
 ├── crates/
+│   ├── rift-core/                 # Shared domain errors (RiftError) and Result alias
 │   ├── rift-crypto/               # Argon2id KDF, XChaCha20-Poly1305 AEAD, Zeroizing wrappers
 │   ├── rift-vault/                # SQLite/rusqlite models, user_version migrations, encrypted CRUD, FTS5 history
 │   ├── rift-term/                 # alacritty_terminal wrapper, bounded scrollback, .cast recorder
@@ -170,7 +172,7 @@ SSH/PTY Socket ──(bytes)──▶ Session Worker Task
 ```toml
 [profile.release]
 opt-level = 3
-lto = "thin"
+lto = "fat"
 codegen-units = 1
 strip = "symbols"
 panic = "abort"
