@@ -12,7 +12,7 @@ Execute phases sequentially. Do not advance to the next phase until every accept
 - [x] Initialize Cargo workspace (`rift-crypto`, `rift-vault`, `rift-term`, `rift-pty`, `rift-app`), configure `mimalloc` global allocator, bounded Tokio runtime (max 4 workers), and release build profile.
 - [x] Implement `rift-crypto`: Argon2id KDF (ephemeral blocking allocation + zeroize), XChaCha20-Poly1305 AEAD with AAD, and `Zeroizing` wrappers + unit tests.
 - [x] Implement `rift-vault`: `rusqlite` (`bundled`) with `user_version` migrations (`include_str!`), strict memory pragmas (`cache_size = -4000`, `mmap_size = 0`, `WAL`), single `Connection` behind `parking_lot::Mutex` via `spawn_blocking`, and create/unlock/lock/change-password flows.
-- [ ] Build native `iced` Vault Setup & Lock Screen UI with idle auto-lock timer.
+- [x] Build native `iced` Vault Setup & Lock Screen UI with idle auto-lock timer.
 - [ ] Implement `rift-pty` (`portable-pty`) with auto OS shell detection (PowerShell 7, Windows PowerShell, WSL2 distros on Windows; Zsh/Bash/Fish on macOS/Linux).
 - [ ] Implement `rift-term` (`alacritty_terminal` with bounded 5,000-line scrollback) and custom `iced` `TerminalView` widget with 16ms dirty-frame coalescing, TrueColor, Nerd Font rendering, and scrollback search (`Ctrl+F`).
 - [ ] Implement Window Focus/Minimize Power Manager (stops cursor blink & background redraws when unfocused) + basic sidebar and tab bar.
