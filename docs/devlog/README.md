@@ -24,6 +24,7 @@ This directory tracks development progress on a per-task basis. Every task or mi
 | 2026-12-07 | Implement `rift-vault` (`rusqlite` `bundled`, pragmas, migrations, lifecycle) (`#12`) | [2026-12-07-implement-rift-vault.md](2026-12-07-implement-rift-vault.md) |
 | 2026-12-07 | Build native `iced` Vault Setup, Lock Screen & Idle Auto-Lock UI (`#13`) | [2026-12-07-vault-lock-screen-ui.md](2026-12-07-vault-lock-screen-ui.md) |
 | 2026-12-07 | Implement `rift-pty` (`portable-pty`, `CancellationToken`, OS shell detection) (`#14`) | [2026-12-07-implement-rift-pty.md](2026-12-07-implement-rift-pty.md) |
+| 2026-12-07 | Implement `rift-term` & native `TerminalView` widget with 16 ms coalescing (`#15`) | [2026-12-07-implement-rift-term-and-view.md](2026-12-07-implement-rift-term-and-view.md) |
 
 ## Entry Format
 

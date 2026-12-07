@@ -2,6 +2,7 @@
 
 mod app;
 mod views;
+mod widgets;
 
 use std::future::Future;
 use std::num::NonZeroUsize;
@@ -69,8 +70,8 @@ fn run() -> Result<()> {
         .theme(RiftApp::theme)
         .subscription(RiftApp::subscription)
         .window(window::Settings {
-            size: Size::new(920.0, 620.0),
-            min_size: Some(Size::new(560.0, 440.0)),
+            size: Size::new(1040.0, 660.0),
+            min_size: Some(Size::new(620.0, 440.0)),
             ..window::Settings::default()
         })
         .executor::<BoundedTokioExecutor>()
