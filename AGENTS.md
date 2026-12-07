@@ -60,7 +60,7 @@ Every architectural and implementation decision MUST obey these hard limits:
 
 ## 4. Rust Coding Standards
 
-- **Edition:** Rust 2021 (MSRV 1.82+)
+- **Edition:** Rust 2024 (MSRV 1.100+, pinned to `1.100.1` via `rust-toolchain.toml`)
 - **No `.unwrap()` or `.expect()` in production code paths.** Use `thiserror` domain errors (`RiftError`) and propagate with `?`. `.unwrap()` is allowed only in unit tests.
 - **Minimize Allocations on Hot Paths:** Avoid cloning `String` or `Vec<u8>` inside terminal parsing, rendering, or SSH read loops. Reuse buffers (`bytes::BytesMut`) and use `Arc<str>` / `SmallVec` where appropriate.
 - **Clean Task Cancellation:** Every spawned `tokio::task` (SSH reader, PTY reader, port forwarder, SFTP worker, HUD poller) MUST accept a `tokio_util::sync::CancellationToken` and exit cleanly when a session closes.
