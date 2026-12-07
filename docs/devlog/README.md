@@ -19,6 +19,7 @@ This directory tracks development progress on a per-task basis. Every task or mi
 | 2026-12-07 | Initialize Cargo workspace, `mimalloc`, bounded Tokio & release profile (`#10`) | [2026-12-07-init-cargo-workspace.md](2026-12-07-init-cargo-workspace.md) |
 | 2026-12-07 | Add GitHub Actions CI matrix & `cargo-deny` (`#8`) | [2026-12-07-github-actions-ci.md](2026-12-07-github-actions-ci.md) |
 | 2026-12-07 | Spike: `iced 0.14` + `alacritty_terminal` + ConPTY RAM/CPU budget (`#9`) | [2026-12-07-spike-iced-term-budget.md](2026-12-07-spike-iced-term-budget.md) |
+| 2026-12-07 | Adopt `tiny-skia` default renderer & `BoundedTokioExecutor` | [2026-12-07-tiny-skia-default-renderer.md](2026-12-07-tiny-skia-default-renderer.md) |
 
 ## Entry Format
 

@@ -9,8 +9,8 @@ This document defines the native Rust workspace architecture (no Electron, no We
 WebView-based desktop stacks (Electron or Tauri + WebView2/WebKitGTK) spawn multiple browser subprocesses and a JavaScript runtime, consuming **120–300+ MB RAM** even when idle. By building the entire application natively in **Rust** using **`iced`** and **`alacritty_terminal`** (with focused C dependencies only where warranted, such as SQLite, `mimalloc`, and `aws-lc-rs`):
 
 - **Single native process:** ~25–40 MB RAM at rest.
-- **Event-driven GPU rendering:** 0.0% CPU when idle; no DOM diffing, no GC pauses, no IPC JSON serialization overhead.
-- **Direct shared memory between terminal engine & renderer:** Zero-copy rendering directly from `alacritty_terminal`'s cell grid into GPU quads (`wgpu` / `tiny-skia`).
+- **Event-driven native rendering:** 0.0% CPU when idle; no DOM diffing, no GC pauses, no IPC JSON serialization overhead. Defaults to `tiny-skia` (verified at ~19.5 MiB idle RSS and ~51 ms cold start in `docs/devlog/2026-12-07-spike-iced-term-budget.md`), avoiding 100–200 MiB GPU driver overhead; `wgpu` remains an optional opt-in feature.
+- **Direct shared memory between terminal engine & renderer:** Zero-copy, run-batched rendering directly from `alacritty_terminal`'s cell grid into `iced` `Canvas` geometry (`tiny-skia` default, optional `wgpu`).
 
 ---
 
@@ -19,7 +19,7 @@ WebView-based desktop stacks (Electron or Tauri + WebView2/WebKitGTK) spawn mult
 ```text
 +-----------------------------------------------------------------------------+
 |                      NATIVE RUST GUI (rift-app / iced)                      |
-|   Single Native Process — wgpu (DX12/Metal/Vulkan) + tiny-skia fallback     |
+|   Single Native Process — tiny-skia default (optional opt-in wgpu backend)    |
 |  +------------------+  +---------------------+  +------------------------+  |
 |  | Command Palette  |  | Native Terminal     |  | Dual-Pane SFTP, Vault, |  |
 |  | (nucleo-matcher) |  | (alacritty_terminal |  | Visual Tunnel Canvas   |  |
@@ -95,7 +95,7 @@ rift-ssh/
 │           ├── theme.rs           # Theme model, bundled themes, TOML/.itermcolors loader (see §10)
 │           ├── shortcuts.rs       # Global keyboard-first shortcut dispatcher
 │           ├── widgets/
-│           │   ├── terminal_view.rs   # Custom GPU-accelerated iced Shader/Canvas terminal renderer
+│           │   ├── terminal_view.rs   # Custom run-batched iced Canvas terminal renderer
 │           │   ├── split_pane.rs      # Binary-tree recursive split pane layout
 │           │   └── tunnel_canvas.rs   # Native Canvas node-and-edge port-forwarding visualizer
 │           └── views/
@@ -116,7 +116,7 @@ rift-ssh/
 
 | Domain | Crate(s) | Purpose |
 | :--- | :--- | :--- |
-| Native GUI | `iced` (`wgpu`, `tiny-skia`, `tokio`, `canvas`, `advanced`) | Native Rust cross-platform GUI with event-driven rendering & low RAM |
+| Native GUI | `iced` (`tiny-skia`, `tokio`, `canvas`, `crisp`, `advanced`; optional `wgpu`) | Native Rust cross-platform GUI with event-driven rendering, `< 20 MiB` baseline RSS & custom `BoundedTokioExecutor` |
 | Memory Allocator | `mimalloc` | Low-fragmentation global allocator that promptly releases freed pages to OS |
 | Terminal Emulation | `alacritty_terminal`, `vte` | Battle-tested VT100/ANSI/TrueColor parser & bounded grid state |
 | Fuzzy Search | `nucleo-matcher` | Zero-allocation microsecond fuzzy search for Command Palette (`Ctrl+K`) |
@@ -147,12 +147,12 @@ SSH/PTY Socket ──(bytes)──▶ Session Worker Task
                     16ms Frame-Pacing Coalescer
                                 │ (fires ONLY if dirty == true)
                                 ▼
-                  iced::widget::Canvas / Shader Redraw
-                    (glyph atlas cached on GPU)
+                  iced::widget::Canvas Cached Redraw
+                    (run-batched text + shared glyph cache)
 ```
 - **At rest:** No bytes arrive -> `dirty == false` -> **0 redraws/sec -> 0.0% CPU**.
 - **Under log flood (e.g., `yes` or 50 MB/s `cat`):** Background task feeds `vte` parser continuously in 32 KB chunks without waking the GUI thread on every packet. The coalescer wakes the GUI at most every **16 ms** (60Hz cap), skipping all intermediate states.
-- **Window unfocused/minimized:** Cursor blink timer stops, HUD poller suspends, and hidden tabs update their offscreen grid without scheduling GPU repaints.
+- **Window unfocused/minimized:** Cursor blink timer stops, HUD poller suspends, and hidden tabs update their offscreen grid without scheduling repaints.
 
 ### 5.2 Memory Hygiene & Footprint Control
 - **Global Allocator (`mimalloc`):** Prevents glibc/Windows heap retention after large temporary allocations (such as the 64 MiB Argon2id unlock phase or large directory listings).
@@ -344,7 +344,7 @@ CREATE TABLE sync_state (
 
 | Subsystem | Windows | macOS | Linux |
 | :--- | :--- | :--- | :--- |
-| GPU Renderer | `wgpu` (DX12 / Vulkan) + `tiny-skia` | `wgpu` (Metal) + `tiny-skia` | `wgpu` (Vulkan / GL) + `tiny-skia` |
+| Renderer | `tiny-skia` default (optional `wgpu` DX12/Vulkan) | `tiny-skia` default (optional `wgpu` Metal) | `tiny-skia` default (optional `wgpu` Vulkan/GL) |
 | Local PTY | ConPTY (`portable-pty`) + PowerShell/WSL2 | Unix PTY + Zsh/Bash/Fish | Unix PTY + `$SHELL` / `/etc/shells` |
 | SSH Agent | Named Pipe `\\.\pipe\openssh-ssh-agent` | `$SSH_AUTH_SOCK` Unix socket | `$SSH_AUTH_SOCK` Unix socket |
 | Keychain / Biometric | Credential Manager + Windows Hello | Keychain Services + Touch ID | Secret Service + Polkit |

@@ -2,7 +2,7 @@
 
 **A native Rust, local-first SSH, SFTP, and multi-protocol terminal client (no Electron, no WebView, no JS runtime) engineered for ultra-low CPU and RAM usage.**
 
-RiftSSH targets feature parity with Termius Premium without Electron, WebView2, Chromium, or a JavaScript runtime. It runs as a single native binary across Windows, macOS, and Linux, using `iced` (`wgpu` + `tiny-skia` fallback) and `alacritty_terminal` for event-driven GPU rendering, an encrypted local vault, and Zero-Knowledge Bring Your Own Sync (BYO-Sync).
+RiftSSH targets feature parity with Termius Premium without Electron, WebView2, Chromium, or a JavaScript runtime. It runs as a single native binary across Windows, macOS, and Linux, using `iced` (`tiny-skia` default renderer with optional opt-in `wgpu`) and `alacritty_terminal` for event-driven rendering, an encrypted local vault, and Zero-Knowledge Bring Your Own Sync (BYO-Sync).
 
 > **Project Status:** Specification and technical architecture are finalized; Phase 1 implementation (Cargo workspace, encrypted vault, and native local terminal) is next. See [docs/ROADMAP.md](docs/ROADMAP.md) and [docs/devlog/](docs/devlog/README.md) for current progress.
 
@@ -27,7 +27,7 @@ Every crate and UI decision is bound by strict release-build resource targets:
 ## Planned Feature Highlights
 
 - **Encrypted Local Vault & Zero-Knowledge BYO-Sync:** Local SQLite vault where secrets (passwords, private keys, passphrases, notes, snippet bodies, sync credentials) are encrypted at rest (`Argon2id` KDF with immediate memory release + `XChaCha20-Poly1305` AEAD + `zeroize`) while host inventory metadata is stored in plaintext locally; idle auto-lock, native biometrics (Windows Hello, macOS Touch ID, Linux Secret Service/Polkit), and Zero-Knowledge BYO-Sync (every entity encrypted in full before upload) over Private Git, S3/R2/MinIO, WebDAV, or local/cloud folders.
-- **Native Rust Terminal:** `alacritty_terminal` rendered directly on `iced` (`wgpu` with `tiny-skia` software fallback), TrueColor, Nerd Font glyphs, bounded scrollback (default 5,000 lines), regex search (`Ctrl/Cmd+F`), recursive horizontal/vertical split panes, broadcast input with `PROD` guardrails, and streaming asciinema v2 (`.cast`) recording.
+- **Native Rust Terminal:** `alacritty_terminal` rendered directly on `iced` (`tiny-skia` default for `< 40 MB` RAM & instant cold start; optional `wgpu` feature), TrueColor, Nerd Font glyphs, bounded scrollback (default 5,000 lines), regex search (`Ctrl/Cmd+F`), recursive horizontal/vertical split panes, broadcast input with `PROD` guardrails, and streaming asciinema v2 (`.cast`) recording.
 - **Native Async SSH Engine (`russh`):** Password, Public Key (`Ed25519`, `ECDSA`, `RSA`), Passphrase, Keyboard-Interactive (2FA/PAM), Certificates, FIDO2/YubiKey, OS SSH Agent integration/forwarding, multi-hop `ProxyJump` chaining, strict TOFU `known_hosts` verification with blocking MITM alerts, and auto-reconnect.
 - **Dual-Pane Streaming SFTP:** Local-to-Remote and Remote-to-Remote transfers using fixed 64-256 KB reusable chunk buffers (constant RAM for multi-GB files), concurrent queue controls, visual `chmod` editor, and Live Remote Editing via OS-native file watching (`notify`).
 - **Visual Port Forwarding:** Local (`-L`), Remote (`-R`), and Dynamic SOCKS5 (`-D`) tunnels visualized on a native `iced::widget::Canvas` node-and-edge graph with live atomic RX/TX counters.
@@ -43,7 +43,7 @@ Every crate and UI decision is bound by strict release-build resource targets:
 
 | Layer | Technology |
 | :--- | :--- |
-| Native GUI & Canvas | `iced` (`wgpu` DX12/Metal/Vulkan + `tiny-skia` CPU fallback) |
+| Native GUI & Canvas | `iced` (`tiny-skia` default + optional opt-in `wgpu` feature) |
 | Global Allocator | `mimalloc` (prompt OS page return after Argon2id unlock) |
 | Terminal Emulation | `alacritty_terminal`, `vte` |
 | Async Runtime | `tokio` (bounded to max 4 worker threads), `tokio-util` (`CancellationToken`) |
