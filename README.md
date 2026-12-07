@@ -76,6 +76,8 @@ RiftSSH is built sequentially across six phases (tracked in [docs/ROADMAP.md](do
 rift-ssh/
 ├── README.md                  # Project overview
 ├── AGENTS.md                  # Engineering guidelines, resource budgets & security invariants
+├── rust-toolchain.toml        # Pinned Rust 1.100.1 toolchain (rustfmt, clippy)
+├── .gitattributes
 ├── .gitignore
 ├── .github/
 │   └── PULL_REQUEST_TEMPLATE.md
@@ -92,7 +94,9 @@ rift-ssh/
 
 ## Development & Verification
 
-Prerequisites: **Rust 1.82+** (Edition 2021).
+Prerequisites:
+- **Rust 1.100+** (Edition 2024; pinned to `1.100.1` via [`rust-toolchain.toml`](rust-toolchain.toml))
+- **Windows:** Visual Studio Build Tools with the **"Desktop development with C++"** workload (required for native C dependencies such as SQLite and `aws-lc`)
 
 Once the Cargo workspace is initialized in Phase 1, every change must pass:
 
