@@ -1,0 +1,2 @@
+# LF everywhere so rustfmt, CI and all OSes see identical files (overrides core.autocrlf)
+* text=auto eol=lf

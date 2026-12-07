@@ -97,3 +97,5 @@ For UI/session/SFTP changes, also verify that idle CPU stays `< 0.5%` and idle R
 ## 7. Git & Commit Discipline
 
 Follow the Conventional Commits rules in `docs/CONTRIBUTING.md` (e.g., `perf(term): coalesce dirty cell redraws to 60hz cap`). Never commit `.env` files, real private keys, SQLite database files (`*.db`), or build artifacts.
+
+**Line endings:** `.gitattributes` forces LF for every text file (`* text=auto eol=lf`). When adding a file type that needs CRLF (e.g. `.bat`, `.cmd`), add a rule for it in the same change, such as `*.bat text eol=crlf`.
