@@ -17,6 +17,7 @@ This directory tracks development progress on a per-task basis. Every task or mi
 | 2026-12-07 | Define vault plaintext policy & encrypt snippet bodies (`#4`) | [2026-12-07-vault-plaintext-policy.md](2026-12-07-vault-plaintext-policy.md) |
 | 2026-12-07 | Fix doc cross-references, root folder name & drop `flume` (`#7`) | [2026-12-07-fix-cross-references.md](2026-12-07-fix-cross-references.md) |
 | 2026-12-07 | Initialize Cargo workspace, `mimalloc`, bounded Tokio & release profile (`#10`) | [2026-12-07-init-cargo-workspace.md](2026-12-07-init-cargo-workspace.md) |
+| 2026-12-07 | Add GitHub Actions CI matrix & `cargo-deny` (`#8`) | [2026-12-07-github-actions-ci.md](2026-12-07-github-actions-ci.md) |
 
 ## Entry Format
 
