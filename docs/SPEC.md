@@ -38,7 +38,7 @@
 - **Terminal Productivity:**
   - Instant regex/case-sensitive scrollback search (`Ctrl/Cmd+F`).
   - Clickable URLs and file paths (`Ctrl/Cmd+Click`).
-  - Bundled dark/light themes + custom TOML/JSON theme import; font family, size, and line-height controls.
+  - Bundled themes, custom theme import, per-host themes, and font controls (see **1.11 Themes & Appearance**).
   - **Session Recording & Replay:** Stream directly to disk in standard **asciinema v2 (`.cast`)** format with minimal memory overhead.
 
 ### 1.3 SSH Engine & Authentication
@@ -108,6 +108,16 @@
 - **Global Command Palette (`Ctrl+K` / `Cmd+K`):** Zero-allocation fuzzy search (`nucleo-matcher`) across hosts, groups, tunnels, snippets, local shells, and actions in <5 ms.
 - **Smart History & Autocomplete:** Local SQLite FTS5 command history index with inline suggestions.
 - **AI Command Helper (Optional & Privacy-First):** Trigger via `Ctrl+I` / `Cmd+I` to translate natural language into shell/Linux/Docker/kubectl commands with preview before insertion. Supports **BYOK** (OpenAI, Anthropic, Gemini) and local **Ollama** (loaded strictly on demand — zero idle memory cost).
+
+### 1.11 Themes & Appearance
+- **One Theme = App UI + Terminal Colors:** Each theme recolors the whole app (sidebar, tabs, dialogs, SFTP, palette) *and* the terminal (foreground, background, cursor, selection, 16 ANSI colors) together, so the window always looks consistent.
+- **Bundled Themes (offline, built into the binary):** Rift Dark (default), Rift Light, Dracula, Nord, Solarized Dark/Light, Gruvbox Dark/Light, Catppuccin Mocha/Latte, Tokyo Night, Kanagawa.
+- **Light / Dark / Follow System:** Pick one theme for light mode and one for dark mode; in "System" mode RiftSSH switches automatically with the OS appearance.
+- **Per-Host Theme Override:** Any host (or group) can use its own terminal theme, so a production server can look visibly different from a dev box at a glance.
+- **Custom Themes:** Create or import themes as TOML files. The terminal color section uses the Alacritty `[colors]` layout, so existing Alacritty theme files import as-is; iTerm2 `.itermcolors` import is also supported.
+- **Appearance Settings:** Theme gallery with live preview, font family (Nerd Font aware), font size, line height, cursor style (block / beam / underline) and cursor blink on/off.
+- **Keyboard-First:** Switch theme from the Command Palette (`Theme: …`) without opening Settings.
+- **Safety Colors Are Fixed:** Environment badges (`PROD` red, `STAGING` amber, `DEV` emerald, `LAB` cyan), the broadcast-mode banner, and MITM alerts keep their colors in every theme so warnings can never be themed away.
 
 ---
 
