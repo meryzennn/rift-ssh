@@ -15,12 +15,14 @@ Execute phases sequentially. Do not advance to the next phase until every accept
 - [ ] Build native `iced` Vault Setup & Lock Screen UI with idle auto-lock timer.
 - [ ] Implement `rift-pty` (`portable-pty`) with auto OS shell detection (PowerShell 7, Windows PowerShell, WSL2 distros on Windows; Zsh/Bash/Fish on macOS/Linux).
 - [ ] Implement `rift-term` (`alacritty_terminal` with bounded 5,000-line scrollback) and custom `iced` `TerminalView` widget with 16ms dirty-frame coalescing, TrueColor, Nerd Font rendering, and scrollback search (`Ctrl+F`).
-- [ ] Implement Window Focus/Minimize Power Manager (stops cursor blink & background redraws when unfocused) + basic sidebar, tab bar, and theme/font settings.
+- [ ] Implement Window Focus/Minimize Power Manager (stops cursor blink & background redraws when unfocused) + basic sidebar and tab bar.
+- [ ] Implement Theme System (`docs/ARCHITECTURE.md` §10): theme TOML model + parser, bundled themes, Light/Dark/System mode, `config.toml`, and Appearance settings (theme gallery with live preview, font family/size/line height, cursor style & blink).
 
 ### Acceptance Criteria
 - Release binary cold-starts in `< 300 ms`, idles at **< 40 MB RAM** and **< 0.5% CPU** (0.0% at rest).
 - Heavy output test (`yes` / large file `cat`) stays smooth without spiking UI thread CPU above 5%.
 - `cargo fmt`, `cargo clippy -- -D warnings`, and `cargo test --workspace` pass cleanly.
+- Every bundled theme parses in a unit test; switching theme repaints visible panes once and adds no idle CPU.
 
 ---
 
@@ -39,6 +41,7 @@ Execute phases sequentially. Do not advance to the next phase until every accept
 - [ ] Implement native recursive horizontal/vertical **Split Panes** layout with drag-to-resize and keyboard navigation.
 - [ ] Implement Global **Command Palette (`Ctrl+K` / `Cmd+K`)** backed by `nucleo-matcher` for instant fuzzy host launching and actions.
 - [ ] Add streaming `.cast` (asciinema v2) session recorder directly to disk.
+- [ ] Add per-host/group theme override (`hosts.theme_override`), custom theme import (TOML/Alacritty + iTerm2 `.itermcolors`), and `Theme: …` actions in the Command Palette.
 
 ### Acceptance Criteria
 - 10 concurrent SSH panes remain under **< 90 MB RAM** and **< 1% CPU** at rest.

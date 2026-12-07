@@ -88,7 +88,7 @@ riftssh/
 │       └── src/
 │           ├── main.rs            # mimalloc setup, bounded Tokio runtime, iced application launch
 │           ├── app.rs             # Top-level Elm state, event routing, focus/idle power manager
-│           ├── theme.rs           # Built-in themes & custom theme loader
+│           ├── theme.rs           # Theme model, bundled themes, TOML/.itermcolors loader (see §10)
 │           ├── shortcuts.rs       # Global keyboard-first shortcut dispatcher
 │           ├── widgets/
 │           │   ├── terminal_view.rs   # Custom GPU-accelerated iced Shader/Canvas terminal renderer
@@ -124,6 +124,7 @@ riftssh/
 | OS Keychain | `keyring` | Secure storage of wrapped biometric unlock keys on Windows/macOS/Linux |
 | File Watching | `notify` | Event-driven OS file watcher for SFTP "Edit in Local Editor" |
 | Config Import | `ssh2-config`, `serde`, `serde_json` | Parsing `~/.ssh/config`, Tailscale JSON, Docker CLI output |
+| Settings & Themes | `toml`, `plist` | `config.toml`, theme files, iTerm2 `.itermcolors` import |
 | BYO-Sync & AI | `reqwest` (`rustls-tls`), `git2` (or CLI git), `object_store` | Zero-OpenSSL-bloat TLS via `rustls` for S3/WebDAV/BYOK/Ollama |
 | Error & Logs | `thiserror`, `tracing`, `tracing-subscriber` | Structured domain errors and redacted diagnostics |
 
@@ -330,3 +331,73 @@ CREATE TABLE sync_state (
 | Keychain / Biometric | Credential Manager + Windows Hello | Keychain Services + Touch ID | Secret Service + Polkit |
 | Serial Ports | `COM1..COMn` | `/dev/cu.*` | `/dev/ttyUSB*`, `/dev/ttyACM*` |
 | Packaging | Portable `.exe` / `.msi` (WiX) | `.app` / `.dmg` (Universal) | `.AppImage`, `.deb`, `.rpm` |
+| Config Dir | `%APPDATA%\RiftSSH` | `~/Library/Application Support/RiftSSH` | `$XDG_CONFIG_HOME/riftssh` (`~/.config/riftssh`) |
+
+---
+
+## 10. Theme System
+
+### 10.1 Theme File Format
+A theme is one small TOML file. `[ui]` drives the `iced` app chrome; `[colors]` drives the terminal renderer and uses the Alacritty layout, so Alacritty theme files load unchanged.
+
+```toml
+[meta]
+name    = "Dracula"
+variant = "dark"            # dark | light
+
+[ui]                        # optional; derived from [colors] when omitted
+background = "#282a36"
+text       = "#f8f8f2"
+primary    = "#bd93f9"
+success    = "#50fa7b"
+warning    = "#f1fa8c"
+danger     = "#ff5555"
+
+[colors.primary]
+background = "#282a36"
+foreground = "#f8f8f2"
+
+[colors.cursor]
+cursor = "#f8f8f2"
+text   = "#282a36"
+
+[colors.selection]
+background = "#44475a"
+text       = "#f8f8f2"
+
+[colors.normal]             # ANSI 0-7
+black   = "#21222c"
+red     = "#ff5555"
+green   = "#50fa7b"
+yellow  = "#f1fa8c"
+blue    = "#bd93f9"
+magenta = "#ff79c6"
+cyan    = "#8be9fd"
+white   = "#f8f8f2"
+
+[colors.bright]             # ANSI 8-15, same eight keys
+black   = "#6272a4"
+red     = "#ff6e6e"
+green   = "#69ff94"
+yellow  = "#ffffa5"
+blue    = "#d6acff"
+magenta = "#ff92df"
+cyan    = "#a4ffff"
+white   = "#ffffff"
+```
+
+- ANSI indices 16-255 are computed (standard 6×6×6 cube + 24-step grayscale), never stored.
+- `[ui]` maps to `iced::Theme`: bundled themes that `iced` already ships (Dracula, Nord, Solarized, Gruvbox, Catppuccin, Tokyo Night, Kanagawa) reuse the built-in variant; everything else uses `Theme::custom`.
+- Parsing rejects invalid hex colors and unknown variants with a `RiftError::Theme` instead of falling back silently.
+
+### 10.2 Storage & Loading
+- **Bundled themes** are embedded with `include_str!` (a few KB each) and parsed only when selected.
+- **Custom themes** live in `<config dir>/themes/*.toml`; imported `.itermcolors` files are converted to TOML once at import time.
+- **Selection** (light theme, dark theme, mode `light|dark|system`, font, cursor) is stored in plaintext `<config dir>/config.toml`, because the unlock screen must be themed *before* the vault is decrypted. Themes contain no secrets.
+- **Per-host override** uses the existing `hosts.theme_override` column (theme name); `NULL` means "use the global theme".
+- The theme list in Settings reads only `[meta]` names; there is no file watcher on the themes folder (a manual "Reload themes" action instead), keeping idle CPU at 0.
+
+### 10.3 Rendering Rules (CPU/RAM)
+- Colors are resolved at draw time; switching theme never rebuilds the shared glyph atlas.
+- A theme switch marks each *visible* pane dirty once (one redraw); hidden tabs pick up the new colors on their next repaint.
+- Safety colors (environment badges, broadcast banner, MITM alert) are constants outside the theme system and must keep WCAG AA contrast against every bundled theme background (checked by a unit test).

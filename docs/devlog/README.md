@@ -7,6 +7,7 @@ This directory tracks development progress on a per-task basis. Every task or mi
 | Date | Task | File |
 | :--- | :--- | :--- |
 | 2026-12-07 | Repository setup, docs organization, devlog workflow & public GitHub repo | [2026-12-07-repo-setup-and-docs.md](2026-12-07-repo-setup-and-docs.md) |
+| 2026-12-07 | Theme system specification (SPEC 1.11, ARCHITECTURE §10, roadmap tasks) | [2026-12-07-theme-system-spec.md](2026-12-07-theme-system-spec.md) |
 
 ## Entry Format
 

@@ -34,6 +34,7 @@ Every crate and UI decision is bound by strict release-build resource targets:
 - **Snippets & Multi-Host Execution:** Folder-organized snippets with `{{var:default}}` templates and parallel execution across selected hosts or tags.
 - **Multi-Protocol Support:** Local PTY (PowerShell 7, Windows PowerShell, CMD, Git Bash, WSL 2, Zsh, Bash, Fish), Serial Console (COM / `/dev/ttyUSB*` / `/dev/cu.*`), Telnet (with unencrypted warning banner), and optional Mosh integration.
 - **Power-Aware Agentless HUD:** Collapsible live CPU/RAM/Swap/Disk/Net/Uptime bar over SSH that pauses automatically when unfocused or minimized.
+- **Themes & Appearance:** Bundled themes (Rift Dark/Light, Dracula, Nord, Solarized, Gruvbox, Catppuccin, Tokyo Night, Kanagawa) that recolor both the app and the terminal, Light/Dark/Follow-System mode, per-host themes, Alacritty TOML and iTerm2 `.itermcolors` import, and font/cursor controls.
 - **Fast Discovery & Keyboard-First UX:** Sub-5 ms Command Palette (`Ctrl/Cmd+K` via `nucleo-matcher`), SQLite FTS5 command history, on-demand importers (`~/.ssh/config`, PuTTY, Tailscale, Docker, AWS EC2, DigitalOcean), and optional on-demand AI Command Helper (`Ctrl/Cmd+I` via BYOK or local Ollama).
 
 ---
