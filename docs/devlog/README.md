@@ -11,6 +11,7 @@ This directory tracks development progress on a per-task basis. Every task or mi
 | 2026-12-07 | Enforce LF line endings via `.gitattributes` | [2026-12-07-gitattributes-lf.md](2026-12-07-gitattributes-lf.md) |
 | 2026-12-07 | Pin Rust 1.100.1 toolchain and Edition 2024 (`#1`) | [2026-12-07-pin-rust-toolchain.md](2026-12-07-pin-rust-toolchain.md) |
 | 2026-12-07 | Fix nonce reuse in schema and bind column in AAD (`#2`) | [2026-12-07-fix-nonce-reuse-aad.md](2026-12-07-fix-nonce-reuse-aad.md) |
+| 2026-12-07 | Align biometric unlock on OS-keychain wrapping key (`#3`) | [2026-12-07-biometric-wrapped-key.md](2026-12-07-biometric-wrapped-key.md) |
 
 ## Entry Format
 

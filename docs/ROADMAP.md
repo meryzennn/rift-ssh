@@ -117,7 +117,7 @@ Execute phases sequentially. Do not advance to the next phase until every accept
   - S3 / Cloudflare R2 / MinIO provider
   - WebDAV provider
   - Local / Cloud-synced folder provider
-- [ ] Integrate native **Biometric Unlock** (Windows Hello, macOS Touch ID, Linux Secret Service/Polkit) storing wrapped DEK in OS keychain.
+- [ ] Integrate native **Biometric Unlock** (Windows Hello, macOS Touch ID, Linux Secret Service/Polkit) storing a random biometric wrapping key (`bio_kek`) in the OS keychain to unwrap `vault_meta.biometric_encrypted_dek`.
 - [ ] Implement FIDO2 / YubiKey hardware SSH key support (`sk-ssh-ed25519` / `sk-ecdsa`).
 - [ ] Implement `rift-ai` (**AI Command Helper**, `Ctrl+I`): on-demand HTTP client (`reqwest` + `rustls-tls`) for BYOK (OpenAI, Anthropic, Gemini) and local **Ollama**, with command explanation preview (zero idle RAM overhead).
 - [ ] Optional on-demand cloud inventory importers (AWS EC2 & DigitalOcean droplets).

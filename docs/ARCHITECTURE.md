@@ -121,7 +121,7 @@ riftssh/
 | Local & Serial | `portable-pty`, `serialport` | Cross-OS ConPTY/Unix PTY and serial port I/O |
 | Database | `sqlx` (`sqlite`, `macros`, `migrate`) | Async SQLite with strict 4 MB page cache cap & FTS5 command history |
 | Cryptography | `argon2`, `chacha20poly1305`, `rand`, `zeroize`, `sha2`, `base64` | Zero-Knowledge vault encryption, memory wiping, key fingerprinting |
-| OS Keychain | `keyring` | Secure storage of wrapped biometric unlock keys on Windows/macOS/Linux |
+| OS Keychain | `keyring` | Secure storage of the biometric wrapping key (`bio_kek`) on Windows/macOS/Linux |
 | File Watching | `notify` | Event-driven OS file watcher for SFTP "Edit in Local Editor" |
 | Config Import | `ssh2-config`, `serde`, `serde_json` | Parsing `~/.ssh/config`, Tailscale JSON, Docker CLI output |
 | Settings & Themes | `toml`, `plist` | `config.toml`, theme files, iTerm2 `.itermcolors` import |
@@ -183,7 +183,7 @@ panic = "abort"
 2. **Salt** (32 random bytes stored in `vault_meta`).
 3. **Key Encryption Key (KEK):** Derived via `Argon2id` (`m=65536 KiB`, `t=3`, `p=4`, 32-byte output) inside a blocking task whose memory is immediately dropped & zeroized after unwrapping the DEK.
 4. **Data Encryption Key (DEK):** Random 32-byte symmetric key stored in `vault_meta.encrypted_dek` as a self-contained BLOB (`nonce(24) || ciphertext`), wrapped by `KEK` with `XChaCha20-Poly1305` using a fresh 24-byte random nonce and AAD `vault_meta:1:encrypted_dek:<schema_version>`. Changing the Master Password generates a fresh nonce and re-wraps only the DEK.
-5. **Biometric Unlock (Optional):** Unwrapped `DEK` stored in OS Keychain (`keyring`), gated behind native Windows Hello / Touch ID / Polkit verification.
+5. **Biometric Unlock (Optional):** When enabled, RiftSSH generates a random 32-byte biometric wrapping key (`bio_kek`) stored in the OS Keychain (`keyring`, gated behind native Windows Hello / Touch ID / Polkit user verification) and wraps a second copy of the `DEK` with `XChaCha20-Poly1305` into `vault_meta.biometric_encrypted_dek` (`nonce(24) || ciphertext`, AAD `vault_meta:1:biometric_encrypted_dek:<schema_version>`). Neither the OS keychain nor the SQLite database alone ever holds an unwrapped `DEK`. Disabling biometric unlock deletes `bio_kek` from the OS keychain and sets `biometric_encrypted_dek = NULL`.
 6. **Record Encryption:** Every encrypted value (`encrypted_dek`, `private_key_enc`, `passphrase_enc`, `password_enc`, `notes_enc`, `config_enc`, and BYO-Sync blobs) is stored as a single self-contained BLOB `nonce(24) || ciphertext` encrypted with `XChaCha20-Poly1305` using a fresh cryptographically random 24-byte nonce per encryption (never shared across columns or reused on updates). Database columns bind their exact location in AAD as `table:record_id:column:schema_version` (preventing cross-row and cross-column ciphertext swapping); BYO-Sync blobs bind `sync:<entity_type>:<entity_id>:<schema_version>`. `rift-crypto` unit tests must assert that encrypting the same plaintext twice always produces distinct nonces and that tampered ciphertext, wrong keys, or mismatched row/column AAD fail authentication.
 
 ---
@@ -198,6 +198,7 @@ CREATE TABLE vault_meta (
     kdf_params_json TEXT NOT NULL,
     kdf_salt        BLOB NOT NULL,
     encrypted_dek   BLOB NOT NULL,             -- XChaCha20-Poly1305: nonce(24) || ciphertext
+    biometric_encrypted_dek BLOB,              -- Optional DEK wrapped by OS keychain bio_kek: nonce(24) || ciphertext
     vault_id        TEXT NOT NULL,
     created_at      INTEGER NOT NULL,
     updated_at      INTEGER NOT NULL
