@@ -1,11 +1,18 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod app;
+mod views;
+
+use std::future::Future;
 use std::num::NonZeroUsize;
 use std::process::ExitCode;
 
+use iced::{Size, window};
 use mimalloc::MiMalloc;
 use rift_core::{Result, RiftError};
 use tracing_subscriber::EnvFilter;
+
+use crate::app::RiftApp;
 
 #[global_allocator]
 static GLOBAL: MiMalloc = MiMalloc;
@@ -19,14 +26,35 @@ fn bounded_worker_threads(available: Option<NonZeroUsize>) -> usize {
         .unwrap_or(FALLBACK_TOKIO_WORKERS)
 }
 
-fn build_runtime() -> Result<tokio::runtime::Runtime> {
+fn build_runtime() -> std::io::Result<tokio::runtime::Runtime> {
     let workers = bounded_worker_threads(std::thread::available_parallelism().ok());
     tokio::runtime::Builder::new_multi_thread()
         .worker_threads(workers)
         .thread_name("rift-worker")
         .enable_all()
         .build()
-        .map_err(|err| RiftError::Runtime(err.to_string()))
+}
+
+/// Single bounded Tokio runtime (max 4 workers) shared between `iced` and all background tasks.
+struct BoundedTokioExecutor(tokio::runtime::Runtime);
+
+impl iced::Executor for BoundedTokioExecutor {
+    fn new() -> std::result::Result<Self, iced::futures::io::Error> {
+        Ok(Self(build_runtime()?))
+    }
+
+    fn spawn(&self, future: impl Future<Output = ()> + Send + 'static) {
+        drop(self.0.spawn(future));
+    }
+
+    fn enter<R>(&self, f: impl FnOnce() -> R) -> R {
+        let _guard = self.0.enter();
+        f()
+    }
+
+    fn block_on<T>(&self, future: impl Future<Output = T>) -> T {
+        self.0.block_on(future)
+    }
 }
 
 fn init_tracing() {
@@ -36,15 +64,18 @@ fn init_tracing() {
 
 fn run() -> Result<()> {
     init_tracing();
-    let runtime = build_runtime()?;
-    let workers = bounded_worker_threads(std::thread::available_parallelism().ok());
-    runtime.block_on(async move {
-        tracing::info!(
-            workers,
-            "RiftSSH workspace initialized (GUI launches in Phase 1)"
-        );
-    });
-    Ok(())
+    iced::application(RiftApp::boot, RiftApp::update, RiftApp::view)
+        .title(RiftApp::title)
+        .theme(RiftApp::theme)
+        .subscription(RiftApp::subscription)
+        .window(window::Settings {
+            size: Size::new(920.0, 620.0),
+            min_size: Some(Size::new(560.0, 440.0)),
+            ..window::Settings::default()
+        })
+        .executor::<BoundedTokioExecutor>()
+        .run()
+        .map_err(|err| RiftError::Runtime(err.to_string()))
 }
 
 fn main() -> ExitCode {

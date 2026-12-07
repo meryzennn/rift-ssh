@@ -10,11 +10,17 @@ name = "riftssh"
 path = "src/main.rs"
 
 [dependencies]
+iced.workspace = true
 mimalloc.workspace = true
 rift-core.workspace = true
+rift-vault.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+zeroize.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+iced = { workspace = true, features = ["x11", "wayland"] }
 
 [lints]
 workspace = true
