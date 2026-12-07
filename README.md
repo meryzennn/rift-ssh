@@ -49,7 +49,7 @@ Every crate and UI decision is bound by strict release-build resource targets:
 | Async Runtime | `tokio` (bounded to max 4 worker threads), `tokio-util` (`CancellationToken`) |
 | SSH & SFTP | `russh`, `russh-sftp`, `ssh-key` |
 | Local & Serial I/O | `portable-pty`, `serialport` |
-| Storage & History | `sqlx` (SQLite WAL, `cache_size = -4000`, `mmap_size = 0`, FTS5) |
+| Storage & History | `rusqlite` (`bundled`, SQLite WAL, `cache_size = -4000`, `mmap_size = 0`, FTS5, `user_version` migrations) |
 | Cryptography | `argon2`, `chacha20poly1305`, `zeroize`, `sha2`, `keyring` |
 | Fuzzy Search | `nucleo-matcher` |
 
