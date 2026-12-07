@@ -6,19 +6,8 @@ use iced::{Alignment, Background, Border, Color, Element, Length, Theme};
 use rift_pty::ShellProfile;
 
 use crate::app::{AutoLockTimeout, LockReason, Message};
+use crate::theme::UiPalette;
 use crate::views::sidebar::{SidebarProps, sidebar_view};
-
-pub(crate) const BG_WINDOW: Color = Color::from_rgb(0.075, 0.086, 0.114);
-pub(crate) const BG_CARD: Color = Color::from_rgb(0.106, 0.122, 0.165);
-pub(crate) const BG_INPUT: Color = Color::from_rgb(0.063, 0.075, 0.102);
-pub(crate) const BORDER_SUBTLE: Color = Color::from_rgb(0.176, 0.208, 0.278);
-pub(crate) const TEXT_PRIMARY: Color = Color::from_rgb(0.902, 0.922, 0.961);
-pub(crate) const TEXT_MUTED: Color = Color::from_rgb(0.604, 0.651, 0.741);
-pub(crate) const ACCENT: Color = Color::from_rgb(0.357, 0.557, 0.957);
-const ACCENT_HOVER: Color = Color::from_rgb(0.431, 0.620, 0.980);
-pub(crate) const SUCCESS: Color = Color::from_rgb(0.239, 0.839, 0.549);
-const WARNING: Color = Color::from_rgb(0.949, 0.722, 0.294);
-const DANGER: Color = Color::from_rgb(0.949, 0.420, 0.478);
 
 const SPINNER_FRAMES: [&str; 4] = ["|", "/", "-", "\\"];
 
@@ -85,13 +74,13 @@ impl PasswordStrength {
         }
     }
 
-    pub fn color(self) -> Color {
+    pub fn color(self, ui: UiPalette) -> Color {
         match self {
-            Self::Empty => TEXT_MUTED,
-            Self::Weak => DANGER,
-            Self::Fair => WARNING,
-            Self::Good => ACCENT,
-            Self::Strong => SUCCESS,
+            Self::Empty => ui.text_muted,
+            Self::Weak => ui.danger,
+            Self::Fair => ui.warning,
+            Self::Good => ui.accent,
+            Self::Strong => ui.success,
         }
     }
 }
@@ -106,25 +95,30 @@ pub fn validate_setup_passwords(password: &str, confirm: &str) -> Result<(), &'s
     Ok(())
 }
 
-pub fn opening_view<'a>(spinner_tick: usize, error: Option<&'a str>) -> Element<'a, Message> {
+pub fn opening_view<'a>(
+    ui: UiPalette,
+    spinner_tick: usize,
+    error: Option<&'a str>,
+) -> Element<'a, Message> {
     let spinner = SPINNER_FRAMES[spinner_tick % SPINNER_FRAMES.len()];
     let mut content: Column<'a, Message> = column![
-        text("RiftSSH").size(26).color(TEXT_PRIMARY),
+        text("RiftSSH").size(26).color(ui.text_primary),
         text(format!("{spinner} Opening local vault..."))
             .size(14)
-            .color(TEXT_MUTED),
+            .color(ui.text_muted),
     ]
     .spacing(12)
     .align_x(Horizontal::Center);
 
     if let Some(err) = error {
-        content = content.push(error_banner(err));
+        content = content.push(error_banner(ui, err));
     }
 
-    centered_card(content.into())
+    centered_card(ui, content.into())
 }
 
 pub struct SetupViewProps<'a> {
+    pub ui: UiPalette,
     pub vault_path: &'a str,
     pub password: &'a str,
     pub confirm: &'a str,
@@ -135,6 +129,7 @@ pub struct SetupViewProps<'a> {
 }
 
 pub fn setup_view<'a>(props: SetupViewProps<'a>) -> Element<'a, Message> {
+    let ui = props.ui;
     let strength = PasswordStrength::evaluate(props.password);
     let spinner = SPINNER_FRAMES[props.spinner_tick % SPINNER_FRAMES.len()];
 
@@ -142,12 +137,12 @@ pub fn setup_view<'a>(props: SetupViewProps<'a>) -> Element<'a, Message> {
         .id(password_input_id())
         .secure(!props.show_password)
         .padding(10)
-        .style(input_style);
+        .style(move |theme, status| input_style(ui, theme, status));
     let mut confirm_field = text_input("Confirm master password", props.confirm)
         .id(confirm_input_id())
         .secure(!props.show_password)
         .padding(10)
-        .style(input_style);
+        .style(move |theme, status| input_style(ui, theme, status));
 
     if !props.busy {
         pass_field = pass_field
@@ -172,7 +167,7 @@ pub fn setup_view<'a>(props: SetupViewProps<'a>) -> Element<'a, Message> {
     )
     .width(Length::Fill)
     .padding(11)
-    .style(primary_button_style);
+    .style(move |theme, status| primary_button_style(ui, theme, status));
     if !props.busy {
         submit_btn = submit_btn.on_press(Message::SubmitSetup);
     }
@@ -180,19 +175,19 @@ pub fn setup_view<'a>(props: SetupViewProps<'a>) -> Element<'a, Message> {
     let toggle_btn = button(
         text(if props.show_password { "Hide" } else { "Show" })
             .size(12)
-            .color(TEXT_MUTED),
+            .color(ui.text_muted),
     )
     .padding([6, 10])
-    .style(secondary_button_style)
+    .style(move |theme, status| secondary_button_style(ui, theme, status))
     .on_press(Message::ToggleShowPassword);
 
     let mut card_col: Column<'a, Message> = column![
         row![
             column![
-                text("Create Master Vault").size(24).color(TEXT_PRIMARY),
+                text("Create Master Vault").size(24).color(ui.text_primary),
                 text("Encrypts passwords, SSH keys, notes, and snippet bodies with Argon2id + XChaCha20-Poly1305.")
                     .size(13)
-                    .color(TEXT_MUTED),
+                    .color(ui.text_muted),
             ]
             .spacing(4)
             .width(Length::Fill),
@@ -201,29 +196,30 @@ pub fn setup_view<'a>(props: SetupViewProps<'a>) -> Element<'a, Message> {
         .align_y(Alignment::Start)
         .spacing(12),
         Space::new().height(4),
-        text("Master Password").size(12).color(TEXT_MUTED),
+        text("Master Password").size(12).color(ui.text_muted),
         pass_field,
-        text(strength.label()).size(12).color(strength.color()),
+        text(strength.label()).size(12).color(strength.color(ui)),
         Space::new().height(2),
-        text("Confirm Master Password").size(12).color(TEXT_MUTED),
+        text("Confirm Master Password").size(12).color(ui.text_muted),
         confirm_field,
     ]
     .spacing(8);
 
     if let Some(err) = props.error {
-        card_col = card_col.push(error_banner(err));
+        card_col = card_col.push(error_banner(ui, err));
     }
 
     card_col = card_col.push(Space::new().height(6)).push(submit_btn).push(
         text(format!("Vault file: {}", props.vault_path))
             .size(11)
-            .color(TEXT_MUTED),
+            .color(ui.text_muted),
     );
 
-    centered_card(card_col.into())
+    centered_card(ui, card_col.into())
 }
 
 pub struct LockViewProps<'a> {
+    pub ui: UiPalette,
     pub vault_path: &'a str,
     pub password: &'a str,
     pub show_password: bool,
@@ -234,13 +230,14 @@ pub struct LockViewProps<'a> {
 }
 
 pub fn lock_view<'a>(props: LockViewProps<'a>) -> Element<'a, Message> {
+    let ui = props.ui;
     let spinner = SPINNER_FRAMES[props.spinner_tick % SPINNER_FRAMES.len()];
 
     let mut pass_field = text_input("Enter master password", props.password)
         .id(password_input_id())
         .secure(!props.show_password)
         .padding(10)
-        .style(input_style);
+        .style(move |theme, status| input_style(ui, theme, status));
     if !props.busy {
         pass_field = pass_field
             .on_input(Message::PasswordChanged)
@@ -261,7 +258,7 @@ pub fn lock_view<'a>(props: LockViewProps<'a>) -> Element<'a, Message> {
     )
     .width(Length::Fill)
     .padding(11)
-    .style(primary_button_style);
+    .style(move |theme, status| primary_button_style(ui, theme, status));
     if !props.busy {
         submit_btn = submit_btn.on_press(Message::SubmitUnlock);
     }
@@ -269,19 +266,19 @@ pub fn lock_view<'a>(props: LockViewProps<'a>) -> Element<'a, Message> {
     let toggle_btn = button(
         text(if props.show_password { "Hide" } else { "Show" })
             .size(12)
-            .color(TEXT_MUTED),
+            .color(ui.text_muted),
     )
     .padding([6, 10])
-    .style(secondary_button_style)
+    .style(move |theme, status| secondary_button_style(ui, theme, status))
     .on_press(Message::ToggleShowPassword);
 
     let mut card_col: Column<'a, Message> = column![
         row![
             column![
-                text("Unlock RiftSSH").size(24).color(TEXT_PRIMARY),
+                text("Unlock RiftSSH").size(24).color(ui.text_primary),
                 text("Vault secrets are encrypted at rest. Press Enter to unlock.")
                     .size(13)
-                    .color(TEXT_MUTED),
+                    .color(ui.text_muted),
             ]
             .spacing(4)
             .width(Length::Fill),
@@ -298,24 +295,24 @@ pub fn lock_view<'a>(props: LockViewProps<'a>) -> Element<'a, Message> {
             LockReason::IdleTimeout => "Vault auto-locked due to inactivity.",
             LockReason::OsSleepResume => "Vault auto-locked after system sleep/resume.",
         };
-        card_col = card_col.push(info_banner(notice));
+        card_col = card_col.push(info_banner(ui, notice));
     }
 
     card_col = card_col
-        .push(text("Master Password").size(12).color(TEXT_MUTED))
+        .push(text("Master Password").size(12).color(ui.text_muted))
         .push(pass_field);
 
     if let Some(err) = props.error {
-        card_col = card_col.push(error_banner(err));
+        card_col = card_col.push(error_banner(ui, err));
     }
 
     card_col = card_col.push(Space::new().height(4)).push(submit_btn).push(
         text(format!("Vault file: {}", props.vault_path))
             .size(11)
-            .color(TEXT_MUTED),
+            .color(ui.text_muted),
     );
 
-    centered_card(card_col.into())
+    centered_card(ui, card_col.into())
 }
 
 pub struct TabSummary {
@@ -326,12 +323,14 @@ pub struct TabSummary {
 }
 
 pub struct UnlockedViewProps<'a> {
+    pub ui: UiPalette,
     pub vault_id: &'a str,
     pub vault_path: &'a str,
     pub auto_lock: AutoLockTimeout,
     pub lock_on_sleep: bool,
     pub sidebar_open: bool,
     pub show_vault_panel: bool,
+    pub show_appearance_panel: bool,
     pub show_change_password: bool,
     pub current_password: &'a str,
     pub new_password: &'a str,
@@ -355,8 +354,10 @@ pub struct UnlockedViewProps<'a> {
 
 pub fn unlocked_view<'a>(
     props: UnlockedViewProps<'a>,
+    appearance_element: Option<Element<'a, Message>>,
     terminal_element: Element<'a, Message>,
 ) -> Element<'a, Message> {
+    let ui = props.ui;
     let short_id: String = props.vault_id.chars().take(12).collect();
     let spinner = SPINNER_FRAMES[props.spinner_tick % SPINNER_FRAMES.len()];
 
@@ -364,9 +365,9 @@ pub fn unlocked_view<'a>(
 
     if !props.sidebar_open {
         tab_strip = tab_strip.push(
-            button(text("»").size(13).color(TEXT_PRIMARY))
+            button(text("»").size(13).color(ui.text_primary))
                 .padding([5, 9])
-                .style(secondary_button_style)
+                .style(move |theme, status| secondary_button_style(ui, theme, status))
                 .on_press(Message::ToggleSidebar),
         );
     }
@@ -380,31 +381,34 @@ pub fn unlocked_view<'a>(
             tab.title.clone()
         };
 
-        let select_btn =
-            button(
-                text(label)
-                    .size(12)
-                    .color(if is_active { TEXT_PRIMARY } else { TEXT_MUTED }),
-            )
-            .padding([5, 10])
-            .style(move |theme, status| tab_button_style(theme, status, is_active))
-            .on_press(Message::SwitchTab(idx));
+        let select_btn = button(text(label).size(12).color(if is_active {
+            ui.text_primary
+        } else {
+            ui.text_muted
+        }))
+        .padding([5, 10])
+        .style(move |theme, status| tab_button_style(ui, theme, status, is_active))
+        .on_press(Message::SwitchTab(idx));
 
-        let close_btn = button(text("×").size(12).color(TEXT_MUTED))
+        let close_btn = button(text("×").size(12).color(ui.text_muted))
             .padding([5, 7])
-            .style(move |theme, status| tab_close_style(theme, status, is_active))
+            .style(move |theme, status| tab_close_style(ui, theme, status))
             .on_press(Message::CloseTab(tab_id));
 
         tab_strip = tab_strip.push(
             container(row![select_btn, close_btn].align_y(Alignment::Center)).style(move |_| {
                 container::Style {
                     background: Some(Background::Color(if is_active {
-                        BG_WINDOW
+                        ui.bg_window
                     } else {
-                        BG_INPUT
+                        ui.bg_input
                     })),
                     border: Border {
-                        color: if is_active { ACCENT } else { BORDER_SUBTLE },
+                        color: if is_active {
+                            ui.accent
+                        } else {
+                            ui.border_subtle
+                        },
                         width: 1.0,
                         radius: 6.0.into(),
                     },
@@ -415,11 +419,15 @@ pub fn unlocked_view<'a>(
     }
 
     tab_strip = tab_strip.push(
-        button(text("+").size(13).color(TEXT_PRIMARY))
+        button(text("+").size(13).color(ui.text_primary))
             .padding([5, 10])
-            .style(secondary_button_style)
+            .style(move |theme, status| secondary_button_style(ui, theme, status))
             .on_press(Message::NewDefaultTab),
     );
+
+    let search_open = props.search_open;
+    let appearance_open = props.show_appearance_panel;
+    let vault_open = props.show_vault_panel;
 
     let tab_bar = container(
         row![
@@ -428,26 +436,36 @@ pub fn unlocked_view<'a>(
             button(text("Find").size(12))
                 .padding([5, 10])
                 .style(move |theme, status| {
-                    if props.search_open {
-                        primary_button_style(theme, status)
+                    if search_open {
+                        primary_button_style(ui, theme, status)
                     } else {
-                        secondary_button_style(theme, status)
+                        secondary_button_style(ui, theme, status)
                     }
                 })
                 .on_press(Message::ToggleSearch),
+            button(text("Themes").size(12))
+                .padding([5, 10])
+                .style(move |theme, status| {
+                    if appearance_open {
+                        primary_button_style(ui, theme, status)
+                    } else {
+                        secondary_button_style(ui, theme, status)
+                    }
+                })
+                .on_press(Message::ToggleAppearancePanel),
             button(text("Vault").size(12))
                 .padding([5, 10])
                 .style(move |theme, status| {
-                    if props.show_vault_panel {
-                        primary_button_style(theme, status)
+                    if vault_open {
+                        primary_button_style(ui, theme, status)
                     } else {
-                        secondary_button_style(theme, status)
+                        secondary_button_style(ui, theme, status)
                     }
                 })
                 .on_press(Message::ToggleVaultPanel),
-            button(text("Lock").size(12).color(TEXT_PRIMARY))
+            button(text("Lock").size(12).color(ui.text_primary))
                 .padding([5, 10])
-                .style(secondary_button_style)
+                .style(move |theme, status| secondary_button_style(ui, theme, status))
                 .on_press(Message::LockNow),
         ]
         .spacing(6)
@@ -455,12 +473,16 @@ pub fn unlocked_view<'a>(
     )
     .width(Length::Fill)
     .padding([6, 10])
-    .style(|_| container::Style {
-        background: Some(Background::Color(BG_CARD)),
+    .style(move |_| container::Style {
+        background: Some(Background::Color(ui.bg_card)),
         ..container::Style::default()
     });
 
     let mut main_col: Column<'a, Message> = column![tab_bar, rule::horizontal(1)];
+
+    if let Some(panel) = appearance_element {
+        main_col = main_col.push(panel).push(rule::horizontal(1));
+    }
 
     if props.show_vault_panel {
         let timeout_btn = |label: &'static str, value: AutoLockTimeout| {
@@ -469,16 +491,17 @@ pub fn unlocked_view<'a>(
                 .padding([6, 12])
                 .style(move |theme, status| {
                     if active {
-                        primary_button_style(theme, status)
+                        primary_button_style(ui, theme, status)
                     } else {
-                        secondary_button_style(theme, status)
+                        secondary_button_style(ui, theme, status)
                     }
                 })
                 .on_press(Message::SetAutoLock(value))
         };
 
+        let lock_on_sleep = props.lock_on_sleep;
         let sleep_btn = button(
-            text(if props.lock_on_sleep {
+            text(if lock_on_sleep {
                 "Lock on OS sleep: ON"
             } else {
                 "Lock on OS sleep: OFF"
@@ -487,10 +510,10 @@ pub fn unlocked_view<'a>(
         )
         .padding([6, 12])
         .style(move |theme, status| {
-            if props.lock_on_sleep {
-                primary_button_style(theme, status)
+            if lock_on_sleep {
+                primary_button_style(ui, theme, status)
             } else {
-                secondary_button_style(theme, status)
+                secondary_button_style(ui, theme, status)
             }
         })
         .on_press(Message::ToggleLockOnSleep);
@@ -499,15 +522,15 @@ pub fn unlocked_view<'a>(
             row![
                 text(format!("Vault {short_id}...  |  {}", props.vault_path))
                     .size(12)
-                    .color(TEXT_MUTED)
+                    .color(ui.text_muted)
                     .width(Length::Fill),
                 text("Lock shortcut: Ctrl+Shift+L")
                     .size(11)
-                    .color(TEXT_MUTED),
+                    .color(ui.text_muted),
             ]
             .align_y(Alignment::Center),
             row![
-                text("Idle auto-lock:").size(12).color(TEXT_MUTED),
+                text("Idle auto-lock:").size(12).color(ui.text_muted),
                 timeout_btn("5 min", AutoLockTimeout::FiveMinutes),
                 timeout_btn("15 min", AutoLockTimeout::FifteenMinutes),
                 timeout_btn("Never", AutoLockTimeout::Never),
@@ -523,7 +546,7 @@ pub fn unlocked_view<'a>(
                     .size(12)
                 )
                 .padding([6, 12])
-                .style(secondary_button_style)
+                .style(move |theme, status| secondary_button_style(ui, theme, status))
                 .on_press(Message::ToggleChangePassword),
             ]
             .spacing(8)
@@ -537,16 +560,16 @@ pub fn unlocked_view<'a>(
                 .id(current_password_input_id())
                 .secure(true)
                 .padding(8)
-                .style(input_style);
+                .style(move |theme, status| input_style(ui, theme, status));
             let mut new_input = text_input("New master password", props.new_password)
                 .secure(true)
                 .padding(8)
-                .style(input_style);
+                .style(move |theme, status| input_style(ui, theme, status));
             let mut conf_input =
                 text_input("Confirm new master password", props.confirm_new_password)
                     .secure(true)
                     .padding(8)
-                    .style(input_style);
+                    .style(move |theme, status| input_style(ui, theme, status));
 
             if !props.busy {
                 cur_input = cur_input.on_input(Message::CurrentPasswordChanged);
@@ -563,7 +586,7 @@ pub fn unlocked_view<'a>(
             };
             let mut save_btn = button(text(save_label).size(12))
                 .padding([7, 14])
-                .style(primary_button_style);
+                .style(move |theme, status| primary_button_style(ui, theme, status));
             if !props.busy {
                 save_btn = save_btn.on_press(Message::SubmitChangePassword);
             }
@@ -573,7 +596,7 @@ pub fn unlocked_view<'a>(
                     column![
                         cur_input,
                         new_input,
-                        text(strength.label()).size(12).color(strength.color()),
+                        text(strength.label()).size(12).color(strength.color(ui)),
                         conf_input,
                         save_btn,
                     ]
@@ -581,10 +604,10 @@ pub fn unlocked_view<'a>(
                     .max_width(420),
                 )
                 .padding(12)
-                .style(|_| container::Style {
-                    background: Some(Background::Color(BG_WINDOW)),
+                .style(move |_| container::Style {
+                    background: Some(Background::Color(ui.bg_window)),
                     border: Border {
-                        color: BORDER_SUBTLE,
+                        color: ui.border_subtle,
                         width: 1.0,
                         radius: 6.0.into(),
                     },
@@ -594,10 +617,10 @@ pub fn unlocked_view<'a>(
         }
 
         if let Some(msg) = props.status_message {
-            security_col = security_col.push(success_banner(msg));
+            security_col = security_col.push(success_banner(ui, msg));
         }
         if let Some(err) = props.error {
-            security_col = security_col.push(error_banner(err));
+            security_col = security_col.push(error_banner(ui, err));
         }
 
         main_col = main_col
@@ -605,8 +628,8 @@ pub fn unlocked_view<'a>(
                 container(security_col)
                     .width(Length::Fill)
                     .padding([12, 16])
-                    .style(|_| container::Style {
-                        background: Some(Background::Color(BG_CARD)),
+                    .style(move |_| container::Style {
+                        background: Some(Background::Color(ui.bg_card)),
                         ..container::Style::default()
                     }),
             )
@@ -615,17 +638,22 @@ pub fn unlocked_view<'a>(
 
     if props.search_open {
         let count_text = if let Some(err) = props.search_error {
-            text(err).size(12).color(DANGER)
+            text(err).size(12).color(ui.danger)
         } else if props.search_query.is_empty() {
-            text("Type to search scrollback").size(12).color(TEXT_MUTED)
+            text("Type to search scrollback")
+                .size(12)
+                .color(ui.text_muted)
         } else if props.search_match_count == 0 {
-            text("No matches").size(12).color(WARNING)
+            text("No matches").size(12).color(ui.warning)
         } else {
             let current = props.search_active_match.map_or(1, |i| i + 1);
             text(format!("{current} / {}", props.search_match_count))
                 .size(12)
-                .color(TEXT_MUTED)
+                .color(ui.text_muted)
         };
+
+        let case_sensitive = props.search_case_sensitive;
+        let use_regex = props.search_regex;
 
         let search_bar = container(
             row![
@@ -634,42 +662,42 @@ pub fn unlocked_view<'a>(
                     .padding([6, 10])
                     .size(13)
                     .width(Length::Fixed(280.0))
-                    .style(input_style)
+                    .style(move |theme, status| input_style(ui, theme, status))
                     .on_input(Message::SearchQueryChanged)
                     .on_submit(Message::SearchNext),
                 count_text,
                 button(text("Aa").size(12))
                     .padding([5, 8])
                     .style(move |theme, status| {
-                        if props.search_case_sensitive {
-                            primary_button_style(theme, status)
+                        if case_sensitive {
+                            primary_button_style(ui, theme, status)
                         } else {
-                            secondary_button_style(theme, status)
+                            secondary_button_style(ui, theme, status)
                         }
                     })
                     .on_press(Message::ToggleSearchCase),
                 button(text(".*").size(12))
                     .padding([5, 8])
                     .style(move |theme, status| {
-                        if props.search_regex {
-                            primary_button_style(theme, status)
+                        if use_regex {
+                            primary_button_style(ui, theme, status)
                         } else {
-                            secondary_button_style(theme, status)
+                            secondary_button_style(ui, theme, status)
                         }
                     })
                     .on_press(Message::ToggleSearchRegex),
                 button(text("Prev").size(12))
                     .padding([5, 9])
-                    .style(secondary_button_style)
+                    .style(move |theme, status| secondary_button_style(ui, theme, status))
                     .on_press(Message::SearchPrev),
                 button(text("Next").size(12))
                     .padding([5, 9])
-                    .style(secondary_button_style)
+                    .style(move |theme, status| secondary_button_style(ui, theme, status))
                     .on_press(Message::SearchNext),
                 Space::new().width(Length::Fill),
                 button(text("Close (Esc)").size(12))
                     .padding([5, 9])
-                    .style(secondary_button_style)
+                    .style(move |theme, status| secondary_button_style(ui, theme, status))
                     .on_press(Message::CloseSearch),
             ]
             .spacing(8)
@@ -677,8 +705,8 @@ pub fn unlocked_view<'a>(
         )
         .width(Length::Fill)
         .padding([7, 12])
-        .style(|_| container::Style {
-            background: Some(Background::Color(BG_CARD)),
+        .style(move |_| container::Style {
+            background: Some(Background::Color(ui.bg_card)),
             ..container::Style::default()
         });
 
@@ -691,11 +719,11 @@ pub fn unlocked_view<'a>(
                 row![
                     text(format!("Terminal error: {err}"))
                         .size(12)
-                        .color(DANGER)
+                        .color(ui.danger)
                         .width(Length::Fill),
                     button(text("Retry").size(12))
                         .padding([5, 10])
-                        .style(primary_button_style)
+                        .style(move |theme, status| primary_button_style(ui, theme, status))
                         .on_press(Message::RestartActiveTab),
                 ]
                 .spacing(10)
@@ -703,8 +731,8 @@ pub fn unlocked_view<'a>(
             )
             .width(Length::Fill)
             .padding([8, 12])
-            .style(|_| container::Style {
-                background: Some(Background::Color(BG_INPUT)),
+            .style(move |_| container::Style {
+                background: Some(Background::Color(ui.bg_input)),
                 ..container::Style::default()
             }),
         );
@@ -714,11 +742,11 @@ pub fn unlocked_view<'a>(
                 row![
                     text("Local shell session exited.")
                         .size(12)
-                        .color(WARNING)
+                        .color(ui.warning)
                         .width(Length::Fill),
                     button(text("Restart Shell").size(12))
                         .padding([5, 10])
-                        .style(primary_button_style)
+                        .style(move |theme, status| primary_button_style(ui, theme, status))
                         .on_press(Message::RestartActiveTab),
                 ]
                 .spacing(10)
@@ -726,8 +754,8 @@ pub fn unlocked_view<'a>(
             )
             .width(Length::Fill)
             .padding([8, 12])
-            .style(|_| container::Style {
-                background: Some(Background::Color(BG_INPUT)),
+            .style(move |_| container::Style {
+                background: Some(Background::Color(ui.bg_input)),
                 ..container::Style::default()
             }),
         );
@@ -738,17 +766,19 @@ pub fn unlocked_view<'a>(
     let main_pane = container(main_col)
         .width(Length::Fill)
         .height(Length::Fill)
-        .style(|_| container::Style {
-            background: Some(Background::Color(BG_WINDOW)),
+        .style(move |_| container::Style {
+            background: Some(Background::Color(ui.bg_window)),
             ..container::Style::default()
         });
 
-    let layout: Element<'a, Message> = if props.sidebar_open {
+    if props.sidebar_open {
         row![
             sidebar_view(SidebarProps {
+                ui,
                 shells: props.shells,
                 open_tab_count: props.tabs.len(),
                 show_vault_panel: props.show_vault_panel,
+                show_appearance_panel: props.show_appearance_panel,
             }),
             rule::vertical(1),
             main_pane,
@@ -758,17 +788,15 @@ pub fn unlocked_view<'a>(
         .into()
     } else {
         main_pane.into()
-    };
-
-    layout
+    }
 }
 
-fn centered_card<'a>(content: Element<'a, Message>) -> Element<'a, Message> {
+fn centered_card<'a>(ui: UiPalette, content: Element<'a, Message>) -> Element<'a, Message> {
     let card = container(content)
         .max_width(440)
         .width(Length::Fill)
         .padding(24)
-        .style(card_style);
+        .style(move |_| card_style(ui));
 
     container(card)
         .width(Length::Fill)
@@ -776,31 +804,31 @@ fn centered_card<'a>(content: Element<'a, Message>) -> Element<'a, Message> {
         .center_x(Length::Fill)
         .center_y(Length::Fill)
         .padding(24)
-        .style(|_| container::Style {
-            background: Some(Background::Color(BG_WINDOW)),
+        .style(move |_| container::Style {
+            background: Some(Background::Color(ui.bg_window)),
             ..container::Style::default()
         })
         .into()
 }
 
-fn error_banner<'a>(msg: &'a str) -> Element<'a, Message> {
-    banner(msg, DANGER)
+fn error_banner<'a>(ui: UiPalette, msg: &'a str) -> Element<'a, Message> {
+    banner(ui, msg, ui.danger)
 }
 
-fn info_banner<'a>(msg: &'a str) -> Element<'a, Message> {
-    banner(msg, WARNING)
+fn info_banner<'a>(ui: UiPalette, msg: &'a str) -> Element<'a, Message> {
+    banner(ui, msg, ui.warning)
 }
 
-fn success_banner<'a>(msg: &'a str) -> Element<'a, Message> {
-    banner(msg, SUCCESS)
+fn success_banner<'a>(ui: UiPalette, msg: &'a str) -> Element<'a, Message> {
+    banner(ui, msg, ui.success)
 }
 
-fn banner<'a>(msg: &'a str, border_color: Color) -> Element<'a, Message> {
-    container(text(msg).size(12).color(TEXT_PRIMARY))
+fn banner<'a>(ui: UiPalette, msg: &'a str, border_color: Color) -> Element<'a, Message> {
+    container(text(msg).size(12).color(ui.text_primary))
         .width(Length::Fill)
         .padding([8, 12])
         .style(move |_| container::Style {
-            background: Some(Background::Color(BG_INPUT)),
+            background: Some(Background::Color(ui.bg_input)),
             border: Border {
                 color: border_color,
                 width: 1.0,
@@ -811,11 +839,11 @@ fn banner<'a>(msg: &'a str, border_color: Color) -> Element<'a, Message> {
         .into()
 }
 
-fn card_style(_theme: &Theme) -> container::Style {
+fn card_style(ui: UiPalette) -> container::Style {
     container::Style {
-        background: Some(Background::Color(BG_CARD)),
+        background: Some(Background::Color(ui.bg_card)),
         border: Border {
-            color: BORDER_SUBTLE,
+            color: ui.border_subtle,
             width: 1.0,
             radius: 8.0.into(),
         },
@@ -823,35 +851,39 @@ fn card_style(_theme: &Theme) -> container::Style {
     }
 }
 
-fn input_style(_theme: &Theme, status: text_input::Status) -> text_input::Style {
+fn input_style(ui: UiPalette, _theme: &Theme, status: text_input::Status) -> text_input::Style {
     let border_color = match status {
-        text_input::Status::Focused { .. } => ACCENT,
-        text_input::Status::Hovered => Color::from_rgb(0.275, 0.325, 0.431),
-        _ => BORDER_SUBTLE,
+        text_input::Status::Focused { .. } => ui.accent,
+        text_input::Status::Hovered => ui.text_muted,
+        _ => ui.border_subtle,
     };
     text_input::Style {
-        background: Background::Color(BG_INPUT),
+        background: Background::Color(ui.bg_input),
         border: Border {
             color: border_color,
             width: 1.0,
             radius: 6.0.into(),
         },
-        icon: TEXT_MUTED,
-        placeholder: TEXT_MUTED,
-        value: TEXT_PRIMARY,
-        selection: ACCENT,
+        icon: ui.text_muted,
+        placeholder: ui.text_muted,
+        value: ui.text_primary,
+        selection: ui.accent,
     }
 }
 
-fn primary_button_style(_theme: &Theme, status: button::Status) -> button::Style {
+pub(crate) fn primary_button_style(
+    ui: UiPalette,
+    _theme: &Theme,
+    status: button::Status,
+) -> button::Style {
     let bg = match status {
-        button::Status::Hovered => ACCENT_HOVER,
-        button::Status::Disabled => BORDER_SUBTLE,
-        _ => ACCENT,
+        button::Status::Hovered => ui.accent_hover,
+        button::Status::Disabled => ui.border_subtle,
+        _ => ui.accent,
     };
     button::Style {
         background: Some(Background::Color(bg)),
-        text_color: Color::WHITE,
+        text_color: ui.accent_text,
         border: Border {
             radius: 6.0.into(),
             ..Border::default()
@@ -860,16 +892,20 @@ fn primary_button_style(_theme: &Theme, status: button::Status) -> button::Style
     }
 }
 
-pub(crate) fn secondary_button_style(_theme: &Theme, status: button::Status) -> button::Style {
+pub(crate) fn secondary_button_style(
+    ui: UiPalette,
+    _theme: &Theme,
+    status: button::Status,
+) -> button::Style {
     let bg = match status {
-        button::Status::Hovered => Color::from_rgb(0.157, 0.184, 0.247),
-        _ => BG_INPUT,
+        button::Status::Hovered => ui.border_subtle,
+        _ => ui.bg_input,
     };
     button::Style {
         background: Some(Background::Color(bg)),
-        text_color: TEXT_PRIMARY,
+        text_color: ui.text_primary,
         border: Border {
-            color: BORDER_SUBTLE,
+            color: ui.border_subtle,
             width: 1.0,
             radius: 6.0.into(),
         },
@@ -877,23 +913,32 @@ pub(crate) fn secondary_button_style(_theme: &Theme, status: button::Status) -> 
     }
 }
 
-fn tab_button_style(_theme: &Theme, status: button::Status, active: bool) -> button::Style {
+fn tab_button_style(
+    ui: UiPalette,
+    _theme: &Theme,
+    status: button::Status,
+    active: bool,
+) -> button::Style {
     let bg = match status {
-        button::Status::Hovered if !active => Color::from_rgb(0.145, 0.169, 0.224),
+        button::Status::Hovered if !active => ui.border_subtle,
         _ => Color::TRANSPARENT,
     };
     button::Style {
         background: Some(Background::Color(bg)),
-        text_color: if active { TEXT_PRIMARY } else { TEXT_MUTED },
+        text_color: if active {
+            ui.text_primary
+        } else {
+            ui.text_muted
+        },
         border: Border::default(),
         ..button::Style::default()
     }
 }
 
-fn tab_close_style(_theme: &Theme, status: button::Status, _active: bool) -> button::Style {
+fn tab_close_style(ui: UiPalette, _theme: &Theme, status: button::Status) -> button::Style {
     let (bg, fg) = match status {
-        button::Status::Hovered => (Color::from_rgb(0.28, 0.16, 0.19), DANGER),
-        _ => (Color::TRANSPARENT, TEXT_MUTED),
+        button::Status::Hovered => (ui.border_subtle, ui.danger),
+        _ => (Color::TRANSPARENT, ui.text_muted),
     };
     button::Style {
         background: Some(Background::Color(bg)),

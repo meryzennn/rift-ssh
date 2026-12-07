@@ -86,6 +86,11 @@ impl PowerManager {
     pub fn is_window_minimized(&self) -> bool {
         self.window_minimized
     }
+
+    pub fn set_cursor_blink_enabled(&mut self, enabled: bool) {
+        self.cursor_blink_enabled = enabled;
+        self.cursor_visible = true;
+    }
 }
 
 pub fn next_tab_index(current: usize, len: usize) -> Option<usize> {
