@@ -74,7 +74,7 @@ riftssh/
 ├── Cargo.toml                     # Cargo workspace root + release size/speed profile
 ├── crates/
 │   ├── rift-crypto/               # Argon2id KDF, XChaCha20-Poly1305 AEAD, Zeroizing wrappers
-│   ├── rift-vault/                # SQLite/sqlx models, migrations, encrypted CRUD, FTS5 history
+│   ├── rift-vault/                # SQLite/rusqlite models, user_version migrations, encrypted CRUD, FTS5 history
 │   ├── rift-term/                 # alacritty_terminal wrapper, bounded scrollback, .cast recorder
 │   ├── rift-ssh/                  # russh client, Jump Host chaining, agent forwarding, tunnels, known_hosts
 │   ├── rift-sftp/                 # russh-sftp browser, 64-256KB streaming queue, notify remote-edit watcher
@@ -119,7 +119,7 @@ riftssh/
 | Async Runtime | `tokio`, `tokio-util`, `bytes`, `parking_lot` | Bounded worker pool (max 4 threads), zero-overhead mutexes, reusable buffers |
 | SSH & SFTP | `russh`, `russh-sftp`, `ssh-key` | Native async SSHv2, multi-hop channel forwarding, Ed25519/ECDSA/RSA/FIDO2 |
 | Local & Serial | `portable-pty`, `serialport` | Cross-OS ConPTY/Unix PTY and serial port I/O |
-| Database | `sqlx` (`sqlite`, `macros`, `migrate`) | Async SQLite with strict 4 MB page cache cap & FTS5 command history |
+| Database | `rusqlite` (`bundled`) | Local SQLite (bundled with FTS5) behind `parking_lot::Mutex` via `tokio::task::spawn_blocking`, `PRAGMA user_version` + `include_str!` migrations, 4 MB page cache cap (avoids async driver & compile-time `DATABASE_URL` overhead; `bundled-sqlcipher` available as a future option) |
 | Cryptography | `argon2`, `chacha20poly1305`, `rand`, `zeroize`, `sha2`, `base64` | Zero-Knowledge vault encryption, memory wiping, key fingerprinting |
 | OS Keychain | `keyring` | Secure storage of the biometric wrapping key (`bio_kek`) on Windows/macOS/Linux |
 | File Watching | `notify` | Event-driven OS file watcher for SFTP "Edit in Local Editor" |
@@ -155,7 +155,7 @@ SSH/PTY Socket ──(bytes)──▶ Session Worker Task
 - **Glyph Atlas & Font Cache:** Share a single font/glyph cache across all tabs and split panes rather than duplicating textures per terminal.
 - **Bounded Scrollback:** Default 5,000 lines per pane (`~1–2 MB` per active terminal). Closing a tab drops `Term` and cancels its Tokio task immediately.
 - **Streaming SFTP:** Fixed `128 KB` reusable `BytesMut` ring buffers per active transfer worker (max 3 concurrent transfers by default -> `< 1 MB` RAM even when transferring 10 GB files).
-- **SQLite Limits:**
+- **SQLite Limits & Access Model:** Single `rusqlite::Connection` (`bundled` SQLite with FTS5) guarded by `parking_lot::Mutex`, called from `tokio::task::spawn_blocking`; schema migrations run via `PRAGMA user_version` and embedded SQL (`include_str!`), enforcing:
   ```sql
   PRAGMA journal_mode = WAL;
   PRAGMA synchronous = NORMAL;

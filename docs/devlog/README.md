@@ -13,6 +13,7 @@ This directory tracks development progress on a per-task basis. Every task or mi
 | 2026-12-07 | Fix nonce reuse in schema and bind column in AAD (`#2`) | [2026-12-07-fix-nonce-reuse-aad.md](2026-12-07-fix-nonce-reuse-aad.md) |
 | 2026-12-07 | Align biometric unlock on OS-keychain wrapping key (`#3`) | [2026-12-07-biometric-wrapped-key.md](2026-12-07-biometric-wrapped-key.md) |
 | 2026-12-07 | Replace "100% Pure Rust" claim and drop `git2` (`#5`) | [2026-12-07-native-rust-and-drop-git2.md](2026-12-07-native-rust-and-drop-git2.md) |
+| 2026-12-07 | Choose `rusqlite` (`bundled`) over `sqlx` (`#6`) | [2026-12-07-choose-rusqlite.md](2026-12-07-choose-rusqlite.md) |
 
 ## Entry Format
 
