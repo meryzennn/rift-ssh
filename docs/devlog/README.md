@@ -18,6 +18,7 @@ This directory tracks development progress on a per-task basis. Every task or mi
 | 2026-12-07 | Fix doc cross-references, root folder name & drop `flume` (`#7`) | [2026-12-07-fix-cross-references.md](2026-12-07-fix-cross-references.md) |
 | 2026-12-07 | Initialize Cargo workspace, `mimalloc`, bounded Tokio & release profile (`#10`) | [2026-12-07-init-cargo-workspace.md](2026-12-07-init-cargo-workspace.md) |
 | 2026-12-07 | Add GitHub Actions CI matrix & `cargo-deny` (`#8`) | [2026-12-07-github-actions-ci.md](2026-12-07-github-actions-ci.md) |
+| 2026-12-07 | Spike: `iced 0.14` + `alacritty_terminal` + ConPTY RAM/CPU budget (`#9`) | [2026-12-07-spike-iced-term-budget.md](2026-12-07-spike-iced-term-budget.md) |
 
 ## Entry Format
 
