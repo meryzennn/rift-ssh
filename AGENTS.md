@@ -31,7 +31,7 @@ Every architectural and implementation decision MUST obey these hard limits:
 | **Stripped Native Binary Size** | **< 15 MB** |
 
 ### Mandatory Low-CPU & Low-RAM Coding Rules
-1. **Zero WebView / Zero JS Runtime:** The entire app (UI + terminal + node graphs) MUST be built natively in Rust using `iced` (`wgpu` with `tiny-skia` CPU fallback) and `alacritty_terminal` — no Electron, no WebView2/WebKitGTK, and no JavaScript runtime.
+1. **Zero WebView / Zero JS Runtime:** The entire app (UI + terminal + node graphs) MUST be built natively in Rust using `iced` (`tiny-skia` default renderer, optional opt-in `wgpu`) and `alacritty_terminal` — no Electron, no WebView2/WebKitGTK, and no JavaScript runtime.
 2. **Strictly Event-Driven Rendering:** NEVER run an unconditional 60 FPS tick/subscription loop. Trigger UI repaints ONLY when:
    - Terminal grid cells are marked dirty by incoming PTY/SSH bytes,
    - User keyboard/mouse events occur, or
@@ -42,7 +42,7 @@ Every architectural and implementation decision MUST obey these hard limits:
    - Default terminal scrollback MUST be capped (e.g., `5_000` lines, configurable) and freed immediately when a pane/tab closes.
    - SFTP uploads, downloads, and Remote↔Remote transfers MUST stream using fixed-size reusable chunk buffers (`64 KB – 256 KB`), never buffering whole files in RAM.
    - SQLite MUST enforce `PRAGMA cache_size = -4000;` (4 MB cap) and lazy-load encrypted notes/keys on demand.
-6. **Bounded Tokio Thread Pool:** Initialize the Tokio runtime with `worker_threads(std::thread::available_parallelism().map(|n| n.get().min(4)).unwrap_or(2))` so RiftSSH never spawns 16–32 idle worker threads on high-core CPUs.
+6. **Single Bounded Tokio Thread Pool:** Initialize one Tokio runtime with `worker_threads(std::thread::available_parallelism().map(|n| n.get().min(4)).unwrap_or(2))` and pass it to `iced` via a custom `iced::Executor` (`BoundedTokioExecutor`) so RiftSSH never spawns a second unbounded runtime or 16–32 idle worker threads on high-core CPUs.
 7. **Immediate KDF Memory Release:** Argon2id temporarily allocates ~64 MiB during master password unlock. Execute it inside `tokio::task::spawn_blocking`, zeroize and drop the buffer immediately upon deriving the KEK, and use `mimalloc` as the global allocator so freed pages return promptly to the OS.
 
 ---

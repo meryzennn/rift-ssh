@@ -26,7 +26,7 @@
 
 ### 1.2 Native Terminal Engine & Workspace
 - **Native Rust Terminal (`alacritty_terminal` + `iced`):**
-  - Native GPU-accelerated rendering via `wgpu` (DirectX 12 / Metal / Vulkan) with automatic `tiny-skia` software fallback on headless/older GPUs.
+  - Native event-driven rendering via `iced`'s `tiny-skia` renderer by default (meeting the `< 40 MB` idle RAM and `< 300 ms` cold-start budgets without GPU driver bloat), with an optional opt-in `wgpu` (DX12 / Metal / Vulkan) build feature.
   - **Event-Driven Rendering:** 0% CPU when idle; dirty-cell damage tracking with 60Hz frame-pacing cap during high-throughput output.
   - Full TrueColor (24-bit), Unicode/emoji, Nerd Font glyph rendering, and bounded ring-buffer scrollback (default 5,000 lines, configurable).
 - **Tabs & Flexible Split Panes:**
