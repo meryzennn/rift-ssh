@@ -1,0 +1,32 @@
+# RiftSSH Development Log
+
+This directory tracks development progress on a per-task basis. Every task or milestone adds a dated markdown file (`YYYY-MM-DD-<short-slug>.md`) and appends a row to the index below.
+
+## Index
+
+| Date | Task | File |
+| :--- | :--- | :--- |
+| 2026-12-07 | Repository setup, docs organization, devlog workflow & public GitHub repo | [2026-12-07-repo-setup-and-docs.md](2026-12-07-repo-setup-and-docs.md) |
+
+## Entry Format
+
+Each dev log entry uses a short, consistent structure:
+
+```markdown
+# <YYYY-MM-DD> - <Short Task Title>
+
+## Goal
+What this task set out to do.
+
+## Changes Made
+- Concrete files added, moved, or modified.
+
+## Decisions & Notes
+- Important technical choices, trade-offs, or constraints.
+
+## Verification
+- Commands run and observed results.
+
+## Next Steps
+- Immediate follow-up work.
+```
