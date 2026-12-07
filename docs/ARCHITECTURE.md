@@ -27,7 +27,7 @@ WebView-based desktop stacks (Electron or Tauri + WebView2/WebKitGTK) spawn mult
 |  +--------+---------+  +----------+----------+  +-----------+------------+  |
 |           |                       |                         |               |
 |           +-----------------------+-------------------------+               |
-|                                   | In-Process Channels (flume / tokio)     |
+|                                   | In-Process Channels (tokio::sync)       |
 +-----------------------------------+-----------------------------------------+
                                     |
 +-----------------------------------v-----------------------------------------+
@@ -56,9 +56,11 @@ WebView-based desktop stacks (Electron or Tauri + WebView2/WebKitGTK) spawn mult
 ## 3. Cargo Workspace Structure
 
 ```text
-riftssh/
+rift-ssh/
 ├── README.md
 ├── AGENTS.md
+├── rust-toolchain.toml
+├── .gitattributes
 ├── .gitignore
 ├── docs/
 │   ├── SPEC.md
