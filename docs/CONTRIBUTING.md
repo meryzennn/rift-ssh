@@ -1,6 +1,6 @@
 # Contributing to RiftSSH
 
-Thank you for contributing to **RiftSSH**. To keep this Pure Rust codebase fast, ultra-light on CPU/RAM, and rock-solid across Windows, macOS, and Linux, please follow the commit conventions, branching strategy, and validation workflow below.
+Thank you for contributing to **RiftSSH**. To keep this native Rust codebase fast, ultra-light on CPU/RAM, and rock-solid across Windows, macOS, and Linux, please follow the commit conventions, branching strategy, and validation workflow below.
 
 ---
 

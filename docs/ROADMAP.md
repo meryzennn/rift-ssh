@@ -4,9 +4,9 @@ Execute phases sequentially. Do not advance to the next phase until every accept
 
 ---
 
-## Phase 1: Pure Rust Foundation, Zero-Knowledge Vault & Native Local Terminal
+## Phase 1: Native Rust Foundation, Zero-Knowledge Vault & Native Local Terminal
 
-**Goal:** Single-binary Pure Rust desktop app (`iced` + `alacritty_terminal`) with encrypted local vault, unlock flow, and ultra-low CPU/RAM local terminal.
+**Goal:** Single-binary native Rust desktop app (`iced` + `alacritty_terminal`, no Electron/WebView/JS runtime) with encrypted local vault, unlock flow, and ultra-low CPU/RAM local terminal.
 
 ### Tasks
 - [ ] Initialize Cargo workspace (`rift-crypto`, `rift-vault`, `rift-term`, `rift-pty`, `rift-app`), configure `mimalloc` global allocator, bounded Tokio runtime (max 4 workers), and release build profile.
@@ -28,7 +28,7 @@ Execute phases sequentially. Do not advance to the next phase until every accept
 
 ## Phase 2: Core SSH Engine, Split Panes, Key Manager & Command Palette
 
-**Goal:** Full Pure Rust SSHv2 connectivity, native binary-tree split panes, host management, and sub-5ms Command Palette.
+**Goal:** Full native async SSHv2 connectivity, native binary-tree split panes, host management, and sub-5ms Command Palette.
 
 ### Tasks
 - [ ] Implement `rift-ssh` using `russh`:
