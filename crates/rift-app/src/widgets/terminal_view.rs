@@ -123,10 +123,12 @@ pub struct TerminalCanvasState {
 
 pub struct TerminalView<'a> {
     pub engine: &'a TerminalEngine,
-    pub cache: &'a Cache,
+    pub grid_cache: &'a Cache,
+    pub cursor_cache: &'a Cache,
     pub palette: &'a TerminalPalette,
     pub metrics: CellMetrics,
     pub focused: bool,
+    pub cursor_visible: bool,
     pub search_matches: &'a [SearchMatch],
     pub active_match: Option<usize>,
 }
@@ -287,10 +289,16 @@ where
         bounds: Rectangle,
         _cursor: Cursor,
     ) -> Vec<Geometry> {
-        let geom = self.view.cache.draw(renderer, bounds.size(), |frame| {
-            draw_terminal_frame(frame, bounds.size(), &self.view);
+        let grid_geom = self.view.grid_cache.draw(renderer, bounds.size(), |frame| {
+            draw_terminal_grid(frame, bounds.size(), &self.view);
         });
-        vec![geom]
+        let cursor_geom = self
+            .view
+            .cursor_cache
+            .draw(renderer, bounds.size(), |frame| {
+                draw_terminal_cursor(frame, &self.view);
+            });
+        vec![grid_geom, cursor_geom]
     }
 
     fn mouse_interaction(
@@ -319,7 +327,7 @@ impl<'a> TerminalView<'a> {
     }
 }
 
-fn draw_terminal_frame(frame: &mut Frame, size: Size, view: &TerminalView<'_>) {
+fn draw_terminal_grid(frame: &mut Frame, size: Size, view: &TerminalView<'_>) {
     let bg_default = rgb_to_color(view.palette.background);
     frame.fill_rectangle(Point::ORIGIN, size, bg_default);
 
@@ -331,7 +339,6 @@ fn draw_terminal_frame(frame: &mut Frame, size: Size, view: &TerminalView<'_>) {
         let content = term.renderable_content();
         let display_offset = content.display_offset as i32;
         let selection = content.selection;
-        let mode = content.mode;
 
         // Reusable text run buffer to batch contiguous same-style runs per line.
         let mut run_text = String::with_capacity(160);
@@ -565,52 +572,6 @@ fn draw_terminal_frame(frame: &mut Frame, size: Size, view: &TerminalView<'_>) {
             run_italic,
         );
 
-        // Draw cursor when visible and viewport is at bottom.
-        if mode.contains(TermMode::SHOW_CURSOR) && display_offset == 0 {
-            let cursor = content.cursor;
-            let cx = pad + cursor.point.column.0 as f32 * metrics.cell_width;
-            let cy = pad + (cursor.point.line.0 + display_offset) as f32 * metrics.cell_height;
-            let cursor_color = Color {
-                a: if view.focused { 0.78 } else { 0.55 },
-                ..rgb_to_color(palette.cursor)
-            };
-
-            if !view.focused || cursor.shape == ansi::CursorShape::HollowBlock {
-                frame.stroke(
-                    &Path::rectangle(
-                        Point::new(cx + 0.5, cy + 0.5),
-                        Size::new(metrics.cell_width - 1.0, metrics.cell_height - 1.0),
-                    ),
-                    Stroke::default().with_color(cursor_color).with_width(1.2),
-                );
-            } else {
-                match cursor.shape {
-                    ansi::CursorShape::Beam => {
-                        frame.fill_rectangle(
-                            Point::new(cx, cy),
-                            Size::new(2.0, metrics.cell_height),
-                            cursor_color,
-                        );
-                    }
-                    ansi::CursorShape::Underline => {
-                        frame.fill_rectangle(
-                            Point::new(cx, cy + metrics.cell_height - 2.0),
-                            Size::new(metrics.cell_width, 2.0),
-                            cursor_color,
-                        );
-                    }
-                    ansi::CursorShape::Block | ansi::CursorShape::HollowBlock => {
-                        frame.fill_rectangle(
-                            Point::new(cx, cy),
-                            Size::new(metrics.cell_width, metrics.cell_height),
-                            cursor_color,
-                        );
-                    }
-                    ansi::CursorShape::Hidden => {}
-                }
-            }
-        }
-
         // Scrollback offset indicator pill when viewing history.
         if display_offset > 0 {
             let label = format!("↑ {display_offset}");
@@ -633,6 +594,67 @@ fn draw_terminal_frame(frame: &mut Frame, size: Size, view: &TerminalView<'_>) {
                 align_y: Vertical::Center,
                 ..Text::default()
             });
+        }
+    });
+}
+
+fn draw_terminal_cursor(frame: &mut Frame, view: &TerminalView<'_>) {
+    if !view.cursor_visible && view.focused {
+        return;
+    }
+
+    let metrics = view.metrics;
+    let palette = view.palette;
+    let pad = metrics.padding;
+
+    view.engine.with_term(|term| {
+        let content = term.renderable_content();
+        let display_offset = content.display_offset as i32;
+        if !content.mode.contains(TermMode::SHOW_CURSOR) || display_offset != 0 {
+            return;
+        }
+
+        let cursor = content.cursor;
+        let cx = pad + cursor.point.column.0 as f32 * metrics.cell_width;
+        let cy = pad + (cursor.point.line.0 + display_offset) as f32 * metrics.cell_height;
+        let cursor_color = Color {
+            a: if view.focused { 0.78 } else { 0.55 },
+            ..rgb_to_color(palette.cursor)
+        };
+
+        if !view.focused || cursor.shape == ansi::CursorShape::HollowBlock {
+            frame.stroke(
+                &Path::rectangle(
+                    Point::new(cx + 0.5, cy + 0.5),
+                    Size::new(metrics.cell_width - 1.0, metrics.cell_height - 1.0),
+                ),
+                Stroke::default().with_color(cursor_color).with_width(1.2),
+            );
+        } else {
+            match cursor.shape {
+                ansi::CursorShape::Beam => {
+                    frame.fill_rectangle(
+                        Point::new(cx, cy),
+                        Size::new(2.0, metrics.cell_height),
+                        cursor_color,
+                    );
+                }
+                ansi::CursorShape::Underline => {
+                    frame.fill_rectangle(
+                        Point::new(cx, cy + metrics.cell_height - 2.0),
+                        Size::new(metrics.cell_width, 2.0),
+                        cursor_color,
+                    );
+                }
+                ansi::CursorShape::Block | ansi::CursorShape::HollowBlock => {
+                    frame.fill_rectangle(
+                        Point::new(cx, cy),
+                        Size::new(metrics.cell_width, metrics.cell_height),
+                        cursor_color,
+                    );
+                }
+                ansi::CursorShape::Hidden => {}
+            }
         }
     });
 }
