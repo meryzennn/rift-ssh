@@ -21,16 +21,19 @@ rift-crypto = { path = "crates/rift-crypto" }
 rift-vault = { path = "crates/rift-vault" }
 
 argon2 = { version = "0.6", default-features = false, features = ["alloc", "zeroize"] }
+bytes = "1"
 chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc", "zeroize"] }
 getrandom = "0.4"
 iced = { version = "0.14", default-features = false, features = ["tiny-skia", "crisp", "tokio"] }
 mimalloc = "0.1"
 parking_lot = "0.13"
+portable-pty = "0.9"
 rusqlite = { version = "0.43", default-features = false, features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
+tokio-util = "0.7"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 uuid = { version = "1", features = ["v7"] }
