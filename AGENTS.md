@@ -71,7 +71,7 @@ Every architectural and implementation decision MUST obey these hard limits:
 
 ## 5. Non-Negotiable Security Invariants
 
-1. **Zero-Knowledge Architecture:** Plaintext passwords, private keys, passphrases, and secret notes MUST NEVER be written unencrypted to SQLite, logs, crash dumps, or sync remotes.
+1. **Secret Encryption & Zero-Knowledge BYO-Sync:** Plaintext passwords, private keys, passphrases, secret notes, snippet command bodies (`command_body_enc`), and sync credentials MUST NEVER be written unencrypted to SQLite, logs, crash dumps, or sync remotes. Local SQLite stores host inventory metadata in plaintext (see `docs/ARCHITECTURE.md` §6 Data-at-Rest Policy); BYO-Sync MUST encrypt entire entity payloads end-to-end before leaving the device.
 2. **Memory Hygiene:** Wrap all secret buffers (master key, KEK, DEK, private key material, passwords) in `zeroize::Zeroizing<T>` so sensitive bytes are wiped on drop.
 3. **Log Redaction:** Never log credentials, passphrases, tokens, or decrypted vault payloads via `tracing`. Implement custom `Debug` (printing `[REDACTED]`) on all credential structs.
 4. **Host Key Verification:** Enforce strict TOFU (*Trust On First Use*) and `known_hosts` SHA-256 fingerprint verification. Any host key mismatch MUST block connection and show an explicit MITM alert dialog.

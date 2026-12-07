@@ -1,6 +1,6 @@
 # ARCHITECTURE.md — RiftSSH Native Rust Technical Architecture
 
-This document defines the native Rust workspace architecture (no Electron, no WebView, no JS runtime), native GUI rendering pipeline (`iced` + `alacritty_terminal`), CPU/RAM optimization strategy, Zero-Knowledge Cryptography, SQLite schema, and BYO-Sync protocol for **RiftSSH**.
+This document defines the native Rust workspace architecture (no Electron, no WebView, no JS runtime), native GUI rendering pipeline (`iced` + `alacritty_terminal`), CPU/RAM optimization strategy, Vault Cryptography, SQLite schema, and Zero-Knowledge BYO-Sync protocol for **RiftSSH**.
 
 ---
 
@@ -45,7 +45,7 @@ WebView-based desktop stacks (Electron or Tauri + WebView2/WebKitGTK) spawn mult
 |  +----+----+  +---------+               +---------+       |       +------+  |
 |       |                                                   |                 |
 |  +----v---------------------------------------------------v--------------+  |
-|  |              rift-vault & rift-crypto (Zero-Knowledge)                |  |
+|  |              rift-vault & rift-crypto (Encrypted Vault)               |  |
 |  |   Argon2id (ephemeral) + XChaCha20-Poly1305 + Zeroize + SQLite (4MB)  |  |
 |  +-----------------------------------------------------------------------+  |
 +-----------------------------------------------------------------------------+
@@ -120,7 +120,7 @@ riftssh/
 | SSH & SFTP | `russh`, `russh-sftp`, `ssh-key` | Native async SSHv2, multi-hop channel forwarding, Ed25519/ECDSA/RSA/FIDO2 |
 | Local & Serial | `portable-pty`, `serialport` | Cross-OS ConPTY/Unix PTY and serial port I/O |
 | Database | `rusqlite` (`bundled`) | Local SQLite (bundled with FTS5) behind `parking_lot::Mutex` via `tokio::task::spawn_blocking`, `PRAGMA user_version` + `include_str!` migrations, 4 MB page cache cap (avoids async driver & compile-time `DATABASE_URL` overhead; `bundled-sqlcipher` available as a future option) |
-| Cryptography | `argon2`, `chacha20poly1305`, `rand`, `zeroize`, `sha2`, `base64` | Zero-Knowledge vault encryption, memory wiping, key fingerprinting |
+| Cryptography | `argon2`, `chacha20poly1305`, `rand`, `zeroize`, `sha2`, `base64` | Vault secret encryption, Zero-Knowledge BYO-Sync, memory wiping, key fingerprinting |
 | OS Keychain | `keyring` | Secure storage of the biometric wrapping key (`bio_kek`) on Windows/macOS/Linux |
 | File Watching | `notify` | Event-driven OS file watcher for SFTP "Edit in Local Editor" |
 | Config Import | `ssh2-config`, `serde`, `serde_json` | Parsing `~/.ssh/config`, Tailscale JSON, Docker CLI output |
@@ -176,7 +176,7 @@ panic = "abort"
 
 ---
 
-## 6. Zero-Knowledge Cryptography & Vault Design
+## 6. Vault Cryptography & Data-at-Rest Policy
 
 ### Key Hierarchy
 1. **Master Password** (never persisted, wrapped in `Zeroizing<String>`).
@@ -184,7 +184,25 @@ panic = "abort"
 3. **Key Encryption Key (KEK):** Derived via `Argon2id` (`m=65536 KiB`, `t=3`, `p=4`, 32-byte output) inside a blocking task whose memory is immediately dropped & zeroized after unwrapping the DEK.
 4. **Data Encryption Key (DEK):** Random 32-byte symmetric key stored in `vault_meta.encrypted_dek` as a self-contained BLOB (`nonce(24) || ciphertext`), wrapped by `KEK` with `XChaCha20-Poly1305` using a fresh 24-byte random nonce and AAD `vault_meta:1:encrypted_dek:<schema_version>`. Changing the Master Password generates a fresh nonce and re-wraps only the DEK.
 5. **Biometric Unlock (Optional):** When enabled, RiftSSH generates a random 32-byte biometric wrapping key (`bio_kek`) stored in the OS Keychain (`keyring`, gated behind native Windows Hello / Touch ID / Polkit user verification) and wraps a second copy of the `DEK` with `XChaCha20-Poly1305` into `vault_meta.biometric_encrypted_dek` (`nonce(24) || ciphertext`, AAD `vault_meta:1:biometric_encrypted_dek:<schema_version>`). Neither the OS keychain nor the SQLite database alone ever holds an unwrapped `DEK`. Disabling biometric unlock deletes `bio_kek` from the OS keychain and sets `biometric_encrypted_dek = NULL`.
-6. **Record Encryption:** Every encrypted value (`encrypted_dek`, `private_key_enc`, `passphrase_enc`, `password_enc`, `notes_enc`, `config_enc`, and BYO-Sync blobs) is stored as a single self-contained BLOB `nonce(24) || ciphertext` encrypted with `XChaCha20-Poly1305` using a fresh cryptographically random 24-byte nonce per encryption (never shared across columns or reused on updates). Database columns bind their exact location in AAD as `table:record_id:column:schema_version` (preventing cross-row and cross-column ciphertext swapping); BYO-Sync blobs bind `sync:<entity_type>:<entity_id>:<schema_version>`. `rift-crypto` unit tests must assert that encrypting the same plaintext twice always produces distinct nonces and that tampered ciphertext, wrong keys, or mismatched row/column AAD fail authentication.
+6. **Record Encryption:** Every encrypted value (`encrypted_dek`, `biometric_encrypted_dek`, `private_key_enc`, `passphrase_enc`, `password_enc`, `notes_enc`, `command_body_enc`, `config_enc`, and BYO-Sync blobs) is stored as a single self-contained BLOB `nonce(24) || ciphertext` encrypted with `XChaCha20-Poly1305` using a fresh cryptographically random 24-byte nonce per encryption (never shared across columns or reused on updates). Database columns bind their exact location in AAD as `table:record_id:column:schema_version` (preventing cross-row and cross-column ciphertext swapping); BYO-Sync blobs bind `sync:<entity_type>:<entity_id>:<schema_version>`. `rift-crypto` unit tests must assert that encrypting the same plaintext twice always produces distinct nonces and that tampered ciphertext, wrong keys, or mismatched row/column AAD fail authentication.
+
+### Data-at-Rest Policy & Threat Model
+
+- **Local SQLite Vault:** Protects **secrets** at rest, not the server inventory list. Anyone with read access to the local SQLite database file can inspect host inventory metadata (labels, hostnames, ports, usernames, groups, tags). Rely on OS disk encryption (BitLocker, FileVault, LUKS) if local host inventory confidentiality is required.
+- **Zero-Knowledge BYO-Sync:** Every entity payload (`entities/<entity_type>/<entity_id>.riftenc`) and deletion log (`tombstones.riftenc`) is encrypted end-to-end with the `DEK` *before* leaving the device. The sync backend (Git, S3/R2, WebDAV, or cloud folder) never sees secrets **or** host/group/snippet metadata.
+
+| Category | Tables / Columns | Storage | Rationale |
+| :--- | :--- | :--- | :--- |
+| **Vault Keys** | `vault_meta.encrypted_dek`, `vault_meta.biometric_encrypted_dek` | Encrypted (`nonce(24) \|\| ciphertext`) | Wrapped by Argon2id `KEK` / OS keychain `bio_kek` |
+| **Credentials & Notes** | `ssh_keys.private_key_enc`, `ssh_keys.passphrase_enc`, `hosts.password_enc`, `hosts.notes_enc`, `sync_state.config_enc` | Encrypted (`nonce(24) \|\| ciphertext`) | Secrets must never be written unencrypted to disk |
+| **Snippet Bodies** | `snippets.command_body_enc` | Encrypted (`nonce(24) \|\| ciphertext`, AAD `snippets:<id>:command_body_enc:<schema_version>`) | Command templates often contain sensitive arguments or internal commands; `name`, `folder`, `description`, and `tags_json` stay plaintext for fast search |
+| **Host Inventory Metadata** | `hosts` (`label`, `hostname`, `port`, `username`, `protocol`, `auth_method`, `environment`, `tags_json`, `group_id`, `jump_host_id`, `theme_override`, `hud_enabled`, `last_used_at`), `groups`, `port_forwards` | Plaintext (local SQLite only) | Enables fast SQL filtering, grouping, and low-RAM startup; encrypted end-to-end when synced via BYO-Sync |
+| **Public Key Material** | `known_hosts`, `ssh_keys` (`public_key`, `fingerprint`, `key_type`) | Plaintext (local SQLite only) | Public cryptographic material |
+| **Host Extra Config** | `hosts.extra_cfg_json` | Plaintext (local SQLite only) | Serial baud/parity, keepalive, startup command — **startup commands MUST NOT contain secrets** (use an encrypted snippet instead) |
+| **Command History (FTS5)** | `command_history` | Plaintext (local SQLite only, **opt-in, default OFF**) | FTS5 cannot index ciphertext; guarded by opt-in setting `"Save command history"`, leading-space skip (`HISTCONTROL=ignorespace`), automatic secret redaction before insert, 10,000-row cap, and a `"Clear history"` action (also in Command Palette) |
+
+- **Command History Redaction Rules:** Before inserting into `command_history`, lines starting with a space are discarded, and secret values matching at minimum `-p<password>` (e.g. `mysql`), `password=`, `passwd=`, `token=`, `secret=`, `api_key=`, `Authorization: Bearer ...`, and AWS access keys (`AKIA[0-9A-Z]{16}`) are replaced with `[REDACTED]`. Storage is bounded to **10,000 rows** (evicting oldest entries).
+- **Why Not SQLCipher Today:** Bundled SQLCipher pulls in OpenSSL (conflicting with `rustls` / zero-OpenSSL), increases binary size, and adds a second key derivation on unlock. Full-database encryption remains a clean future opt-in via `rusqlite`'s `bundled-sqlcipher` feature.
 
 ---
 
@@ -243,7 +261,7 @@ CREATE TABLE hosts (
     theme_override  TEXT,
     hud_enabled     INTEGER NOT NULL DEFAULT 1,
     notes_enc       BLOB,                      -- XChaCha20-Poly1305: nonce(24) || ciphertext
-    extra_cfg_json  TEXT NOT NULL DEFAULT '{}', -- serial baud/parity, keepalive, startup cmd
+    extra_cfg_json  TEXT NOT NULL DEFAULT '{}', -- serial baud/parity, keepalive, startup cmd (no secrets)
     last_used_at    INTEGER,
     updated_at      INTEGER NOT NULL
 );
@@ -262,13 +280,13 @@ CREATE TABLE port_forwards (
 );
 
 CREATE TABLE snippets (
-    id              TEXT PRIMARY KEY,
-    folder          TEXT,
-    name            TEXT NOT NULL,
-    description     TEXT,
-    command_body    TEXT NOT NULL,             -- supports {{var:default}}
-    tags_json       TEXT NOT NULL DEFAULT '[]',
-    updated_at      INTEGER NOT NULL
+    id               TEXT PRIMARY KEY,
+    folder           TEXT,
+    name             TEXT NOT NULL,
+    description      TEXT,
+    command_body_enc BLOB NOT NULL,            -- XChaCha20-Poly1305: nonce(24) || ciphertext (supports {{var:default}})
+    tags_json        TEXT NOT NULL DEFAULT '[]',
+    updated_at       INTEGER NOT NULL
 );
 
 CREATE TABLE known_hosts (
@@ -283,6 +301,7 @@ CREATE TABLE known_hosts (
     UNIQUE(hostname, port, key_algorithm)
 );
 
+-- Opt-in (default OFF), skips leading-space lines, redacts secret patterns before insert, capped at 10,000 rows
 CREATE VIRTUAL TABLE command_history USING fts5(
     command,
     host_id UNINDEXED,
