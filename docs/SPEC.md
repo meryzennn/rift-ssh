@@ -9,14 +9,14 @@
 
 ## 1. Feature Matrix (Termius Premium Parity)
 
-### 1.1 Zero-Knowledge Vault & BYO-Sync
-- **Master Password Vault:** Local encrypted SQLite database protecting hosts, credentials, SSH keys, port-forwarding rules, snippets, and server notes.
-- **Cryptography:** Key derivation via `Argon2id` (memory immediately reclaimed post-unlock); record & blob encryption via `XChaCha20-Poly1305` (AEAD).
+### 1.1 Encrypted Local Vault & Zero-Knowledge BYO-Sync
+- **Master Password Vault:** Local SQLite vault where **secrets are encrypted at rest** (passwords, private keys, key passphrases, server notes, snippet command bodies, and sync provider credentials), while **host inventory metadata is stored in plaintext locally** (labels, hostnames, ports, usernames, groups, tags, port-forwarding rules, and public key metadata; see `docs/ARCHITECTURE.md` §6 for the full threat model).
+- **Cryptography:** Key derivation via `Argon2id` (memory immediately reclaimed post-unlock); record & blob encryption via `XChaCha20-Poly1305` (AEAD, `nonce(24) || ciphertext` with column-bound AAD).
 - **Auto-Lock & Biometrics:**
   - Configurable idle timeout (e.g., 5 min, 15 min, on system sleep/lock).
   - Native biometric unlock via **Windows Hello**, **macOS Touch ID**, and **Linux Secret Service / Polkit**: stores a random biometric wrapping key in the OS secure keychain to unwrap a dedicated wrapped copy of the DEK in `vault_meta` (the raw DEK is never stored in the OS keychain).
-- **Bring Your Own Sync (BYO-Sync):**
-  - End-to-end encrypted synchronization across Windows, macOS, and Linux with zero vendor cloud lock-in.
+- **Zero-Knowledge Bring Your Own Sync (BYO-Sync):**
+  - End-to-end encrypted synchronization across Windows, macOS, and Linux with zero vendor cloud lock-in: every entity (including host inventory metadata and secrets) is encrypted in full before leaving the device, so the sync remote never sees plaintext metadata or credentials.
   - Supported sync backends:
     1. **Private Git Repository** (GitHub, GitLab, Gitea, self-hosted via SSH/PAT)
     2. **S3-Compatible Object Storage** (AWS S3, Cloudflare R2, MinIO, Backblaze B2)
@@ -106,7 +106,7 @@
 ### 1.10 Organization, Command Palette & AI Command Helper
 - **Hierarchy & Metadata:** Nested host folders, color tags, Markdown notes per host, and Environment Badges (`PROD` red, `STAGING` amber, `DEV` emerald, `LAB` cyan).
 - **Global Command Palette (`Ctrl+K` / `Cmd+K`):** Zero-allocation fuzzy search (`nucleo-matcher`) across hosts, groups, tunnels, snippets, local shells, and actions in <5 ms.
-- **Smart History & Autocomplete:** Local SQLite FTS5 command history index with inline suggestions.
+- **Smart History & Autocomplete:** Opt-in (default OFF via `"Save command history"`) local SQLite FTS5 command history index with inline suggestions, `ignorespace` (leading-space commands skipped), automatic secret redaction (`-p<password>`, `password=`, `passwd=`, `token=`, `secret=`, `api_key=`, `Authorization: Bearer ...`, AWS `AKIA...` -> `[REDACTED]`), 10,000-row cap, and a `"Clear history"` action (also in Command Palette).
 - **AI Command Helper (Optional & Privacy-First):** Trigger via `Ctrl+I` / `Cmd+I` to translate natural language into shell/Linux/Docker/kubectl commands with preview before insertion. Supports **BYOK** (OpenAI, Anthropic, Gemini) and local **Ollama** (loaded strictly on demand — zero idle memory cost).
 
 ### 1.11 Themes & Appearance

@@ -2,9 +2,9 @@
 
 **A native Rust, local-first SSH, SFTP, and multi-protocol terminal client (no Electron, no WebView, no JS runtime) engineered for ultra-low CPU and RAM usage.**
 
-RiftSSH targets feature parity with Termius Premium without Electron, WebView2, Chromium, or a JavaScript runtime. It runs as a single native binary across Windows, macOS, and Linux, using `iced` (`wgpu` + `tiny-skia` fallback) and `alacritty_terminal` for event-driven GPU rendering, a Zero-Knowledge local vault, and Bring Your Own Sync (BYO-Sync).
+RiftSSH targets feature parity with Termius Premium without Electron, WebView2, Chromium, or a JavaScript runtime. It runs as a single native binary across Windows, macOS, and Linux, using `iced` (`wgpu` + `tiny-skia` fallback) and `alacritty_terminal` for event-driven GPU rendering, an encrypted local vault, and Zero-Knowledge Bring Your Own Sync (BYO-Sync).
 
-> **Project Status:** Specification and technical architecture are finalized; Phase 1 implementation (Cargo workspace, Zero-Knowledge vault, and native local terminal) is next. See [docs/ROADMAP.md](docs/ROADMAP.md) and [docs/devlog/](docs/devlog/README.md) for current progress.
+> **Project Status:** Specification and technical architecture are finalized; Phase 1 implementation (Cargo workspace, encrypted vault, and native local terminal) is next. See [docs/ROADMAP.md](docs/ROADMAP.md) and [docs/devlog/](docs/devlog/README.md) for current progress.
 
 ---
 
@@ -26,7 +26,7 @@ Every crate and UI decision is bound by strict release-build resource targets:
 
 ## Planned Feature Highlights
 
-- **Zero-Knowledge Vault & BYO-Sync:** Local encrypted SQLite vault (`Argon2id` KDF with immediate memory release + `XChaCha20-Poly1305` AEAD + `zeroize`), idle auto-lock, native biometrics (Windows Hello, macOS Touch ID, Linux Secret Service/Polkit), and encrypted Bring Your Own Sync over Private Git, S3/R2/MinIO, WebDAV, or local/cloud folders.
+- **Encrypted Local Vault & Zero-Knowledge BYO-Sync:** Local SQLite vault where secrets (passwords, private keys, passphrases, notes, snippet bodies, sync credentials) are encrypted at rest (`Argon2id` KDF with immediate memory release + `XChaCha20-Poly1305` AEAD + `zeroize`) while host inventory metadata is stored in plaintext locally; idle auto-lock, native biometrics (Windows Hello, macOS Touch ID, Linux Secret Service/Polkit), and Zero-Knowledge BYO-Sync (every entity encrypted in full before upload) over Private Git, S3/R2/MinIO, WebDAV, or local/cloud folders.
 - **Native Rust Terminal:** `alacritty_terminal` rendered directly on `iced` (`wgpu` with `tiny-skia` software fallback), TrueColor, Nerd Font glyphs, bounded scrollback (default 5,000 lines), regex search (`Ctrl/Cmd+F`), recursive horizontal/vertical split panes, broadcast input with `PROD` guardrails, and streaming asciinema v2 (`.cast`) recording.
 - **Native Async SSH Engine (`russh`):** Password, Public Key (`Ed25519`, `ECDSA`, `RSA`), Passphrase, Keyboard-Interactive (2FA/PAM), Certificates, FIDO2/YubiKey, OS SSH Agent integration/forwarding, multi-hop `ProxyJump` chaining, strict TOFU `known_hosts` verification with blocking MITM alerts, and auto-reconnect.
 - **Dual-Pane Streaming SFTP:** Local-to-Remote and Remote-to-Remote transfers using fixed 64-256 KB reusable chunk buffers (constant RAM for multi-GB files), concurrent queue controls, visual `chmod` editor, and Live Remote Editing via OS-native file watching (`notify`).
@@ -35,7 +35,7 @@ Every crate and UI decision is bound by strict release-build resource targets:
 - **Multi-Protocol Support:** Local PTY (PowerShell 7, Windows PowerShell, CMD, Git Bash, WSL 2, Zsh, Bash, Fish), Serial Console (COM / `/dev/ttyUSB*` / `/dev/cu.*`), Telnet (with unencrypted warning banner), and optional Mosh integration.
 - **Power-Aware Agentless HUD:** Collapsible live CPU/RAM/Swap/Disk/Net/Uptime bar over SSH that pauses automatically when unfocused or minimized.
 - **Themes & Appearance:** Bundled themes (Rift Dark/Light, Dracula, Nord, Solarized, Gruvbox, Catppuccin, Tokyo Night, Kanagawa) that recolor both the app and the terminal, Light/Dark/Follow-System mode, per-host themes, Alacritty TOML and iTerm2 `.itermcolors` import, and font/cursor controls.
-- **Fast Discovery & Keyboard-First UX:** Sub-5 ms Command Palette (`Ctrl/Cmd+K` via `nucleo-matcher`), SQLite FTS5 command history, on-demand importers (`~/.ssh/config`, PuTTY, Tailscale, Docker, AWS EC2, DigitalOcean), and optional on-demand AI Command Helper (`Ctrl/Cmd+I` via BYOK or local Ollama).
+- **Fast Discovery & Keyboard-First UX:** Sub-5 ms Command Palette (`Ctrl/Cmd+K` via `nucleo-matcher`), opt-in (default OFF) redacted SQLite FTS5 command history (10,000-row cap), on-demand importers (`~/.ssh/config`, PuTTY, Tailscale, Docker, AWS EC2, DigitalOcean), and optional on-demand AI Command Helper (`Ctrl/Cmd+I` via BYOK or local Ollama).
 
 ---
 
@@ -61,7 +61,7 @@ For the full crate layout, rendering pipeline, key hierarchy, and SQLite schema,
 
 RiftSSH is built sequentially across six phases (tracked in [docs/ROADMAP.md](docs/ROADMAP.md)):
 
-1. **Phase 1:** Native Rust workspace, Zero-Knowledge Vault, unlock screen, and native local terminal.
+1. **Phase 1:** Native Rust workspace, encrypted local vault, unlock screen, and native local terminal.
 2. **Phase 2:** Core SSH engine, Host/Group CRUD, SSH Key Manager, OS Agent, Split Panes, Command Palette, `.cast` recorder.
 3. **Phase 3:** Dual-Pane Streaming SFTP Manager & Live Remote Editing.
 4. **Phase 4:** Multi-hop Jump Hosts, Visual Port Forwarding Canvas, Snippets, and Broadcast Input.

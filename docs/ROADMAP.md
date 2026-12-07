@@ -4,7 +4,7 @@ Execute phases sequentially. Do not advance to the next phase until every accept
 
 ---
 
-## Phase 1: Native Rust Foundation, Zero-Knowledge Vault & Native Local Terminal
+## Phase 1: Native Rust Foundation, Encrypted Vault & Native Local Terminal
 
 **Goal:** Single-binary native Rust desktop app (`iced` + `alacritty_terminal`, no Electron/WebView/JS runtime) with encrypted local vault, unlock flow, and ultra-low CPU/RAM local terminal.
 
@@ -99,11 +99,12 @@ Execute phases sequentially. Do not advance to the next phase until every accept
   - PuTTY session importer.
   - **Tailscale** node discovery (`tailscale status --json`).
   - **Docker** container discovery (`docker ps`) with one-click `docker exec -it` attach.
-- [ ] Implement SQLite FTS5 command history indexing and inline autocomplete suggestions.
+- [ ] Implement SQLite FTS5 command history indexing and inline autocomplete suggestions: opt-in (default OFF via `"Save command history"`), skip leading-space lines (`ignorespace`), redact secret patterns (`-p<password>`, `password=`, `passwd=`, `token=`, `secret=`, `api_key=`, `Authorization: Bearer ...`, AWS `AKIA[0-9A-Z]{16}` -> `[REDACTED]`) before saving, cap at 10,000 rows (evict oldest), and add a `"Clear history"` action (also in Command Palette).
 
 ### Acceptance Criteria
 - HUD polling drops to 0 packets/sec and 0% CPU when tab is in background or window is minimized.
 - Importing `~/.ssh/config` preserves aliases, keys, ports, and jump hosts idempotently without duplicates.
+- Unit tests verify secret redaction for every pattern, leading-space skipping, and 10,000-row eviction in `command_history`.
 
 ---
 
