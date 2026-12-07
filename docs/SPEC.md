@@ -14,7 +14,7 @@
 - **Cryptography:** Key derivation via `Argon2id` (memory immediately reclaimed post-unlock); record & blob encryption via `XChaCha20-Poly1305` (AEAD).
 - **Auto-Lock & Biometrics:**
   - Configurable idle timeout (e.g., 5 min, 15 min, on system sleep/lock).
-  - Native biometric unlock via **Windows Hello**, **macOS Touch ID**, and **Linux Secret Service / Polkit**, storing only the wrapped unlock key in the OS secure keychain.
+  - Native biometric unlock via **Windows Hello**, **macOS Touch ID**, and **Linux Secret Service / Polkit**: stores a random biometric wrapping key in the OS secure keychain to unwrap a dedicated wrapped copy of the DEK in `vault_meta` (the raw DEK is never stored in the OS keychain).
 - **Bring Your Own Sync (BYO-Sync):**
   - End-to-end encrypted synchronization across Windows, macOS, and Linux with zero vendor cloud lock-in.
   - Supported sync backends:
