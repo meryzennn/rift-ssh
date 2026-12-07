@@ -1,6 +1,9 @@
 use iced::alignment::Horizontal;
-use iced::widget::{Column, Id, Space, button, column, container, row, rule, text, text_input};
+use iced::widget::{
+    Column, Id, Row, Space, button, column, container, row, rule, text, text_input,
+};
 use iced::{Alignment, Background, Border, Color, Element, Length, Theme};
+use rift_pty::ShellProfile;
 
 use crate::app::{AutoLockTimeout, LockReason, Message};
 
@@ -28,6 +31,10 @@ pub fn confirm_input_id() -> Id {
 
 pub fn current_password_input_id() -> Id {
     Id::new("vault-current-password-input")
+}
+
+pub fn search_input_id() -> Id {
+    Id::new("terminal-search-input")
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -315,6 +322,7 @@ pub struct UnlockedViewProps<'a> {
     pub vault_path: &'a str,
     pub auto_lock: AutoLockTimeout,
     pub lock_on_sleep: bool,
+    pub show_vault_panel: bool,
     pub show_change_password: bool,
     pub current_password: &'a str,
     pub new_password: &'a str,
@@ -323,200 +331,380 @@ pub struct UnlockedViewProps<'a> {
     pub spinner_tick: usize,
     pub status_message: Option<&'a str>,
     pub error: Option<&'a str>,
+    pub shells: &'a [ShellProfile],
+    pub active_shell_id: Option<&'a str>,
+    pub search_open: bool,
+    pub search_query: &'a str,
+    pub search_case_sensitive: bool,
+    pub search_regex: bool,
+    pub search_match_count: usize,
+    pub search_active_match: Option<usize>,
+    pub search_error: Option<&'a str>,
+    pub terminal_exited: bool,
+    pub terminal_error: Option<&'a str>,
 }
 
-pub fn unlocked_view<'a>(props: UnlockedViewProps<'a>) -> Element<'a, Message> {
+pub fn unlocked_view<'a>(
+    props: UnlockedViewProps<'a>,
+    terminal_element: Element<'a, Message>,
+) -> Element<'a, Message> {
     let short_id: String = props.vault_id.chars().take(12).collect();
     let spinner = SPINNER_FRAMES[props.spinner_tick % SPINNER_FRAMES.len()];
 
-    let header = row![
-        column![
-            row![
-                text("RiftSSH").size(22).color(TEXT_PRIMARY),
-                container(text("UNLOCKED").size(11).color(BG_WINDOW))
-                    .padding([3, 8])
-                    .style(|_| container::Style {
-                        background: Some(Background::Color(SUCCESS)),
-                        border: Border {
-                            radius: 4.0.into(),
-                            ..Border::default()
-                        },
-                        ..container::Style::default()
-                    }),
-            ]
-            .spacing(10)
-            .align_y(Alignment::Center),
-            text(format!("Vault {short_id}...  |  {}", props.vault_path))
-                .size(12)
-                .color(TEXT_MUTED),
-        ]
-        .spacing(4)
-        .width(Length::Fill),
-        button(text("Lock Now (Ctrl+L)").size(13).color(TEXT_PRIMARY))
-            .padding([8, 14])
-            .style(secondary_button_style)
-            .on_press(Message::LockNow),
-    ]
-    .align_y(Alignment::Center)
-    .spacing(12);
+    let mut shell_row: Row<'a, Message> = Row::new().spacing(6).align_y(Alignment::Center);
+    for shell in props.shells {
+        let is_active = props.active_shell_id == Some(shell.id.as_str());
+        let id = shell.id.clone();
+        shell_row = shell_row.push(
+            button(text(&shell.label).size(12))
+                .padding([5, 10])
+                .style(move |theme, status| {
+                    if is_active {
+                        primary_button_style(theme, status)
+                    } else {
+                        secondary_button_style(theme, status)
+                    }
+                })
+                .on_press(Message::SelectShell(id)),
+        );
+    }
 
-    let timeout_btn = |label: &'static str, value: AutoLockTimeout| {
-        let active = props.auto_lock == value;
-        button(text(label).size(13))
-            .padding([7, 14])
+    let toolbar = container(
+        row![
+            text("RiftSSH").size(16).color(TEXT_PRIMARY),
+            container(text("UNLOCKED").size(10).color(BG_WINDOW))
+                .padding([2, 6])
+                .style(|_| container::Style {
+                    background: Some(Background::Color(SUCCESS)),
+                    border: Border {
+                        radius: 4.0.into(),
+                        ..Border::default()
+                    },
+                    ..container::Style::default()
+                }),
+            Space::new().width(6),
+            shell_row,
+            Space::new().width(Length::Fill),
+            button(text("Find (Ctrl+F)").size(12))
+                .padding([5, 10])
+                .style(move |theme, status| {
+                    if props.search_open {
+                        primary_button_style(theme, status)
+                    } else {
+                        secondary_button_style(theme, status)
+                    }
+                })
+                .on_press(Message::ToggleSearch),
+            button(
+                text(if props.show_vault_panel {
+                    "Hide Vault"
+                } else {
+                    "Vault"
+                })
+                .size(12)
+            )
+            .padding([5, 10])
             .style(move |theme, status| {
-                if active {
+                if props.show_vault_panel {
                     primary_button_style(theme, status)
                 } else {
                     secondary_button_style(theme, status)
                 }
             })
-            .on_press(Message::SetAutoLock(value))
-    };
-
-    let sleep_btn = button(
-        text(if props.lock_on_sleep {
-            "Lock on OS sleep: ON"
-        } else {
-            "Lock on OS sleep: OFF"
-        })
-        .size(13),
-    )
-    .padding([7, 14])
-    .style(move |theme, status| {
-        if props.lock_on_sleep {
-            primary_button_style(theme, status)
-        } else {
-            secondary_button_style(theme, status)
-        }
-    })
-    .on_press(Message::ToggleLockOnSleep);
-
-    let mut security_col: Column<'a, Message> = column![
-        text("Vault Security & Auto-Lock")
-            .size(16)
-            .color(TEXT_PRIMARY),
-        row![
-            text("Idle auto-lock:").size(13).color(TEXT_MUTED),
-            timeout_btn("5 min", AutoLockTimeout::FiveMinutes),
-            timeout_btn("15 min", AutoLockTimeout::FifteenMinutes),
-            timeout_btn("Never", AutoLockTimeout::Never),
-            Space::new().width(12),
-            sleep_btn,
+            .on_press(Message::ToggleVaultPanel),
+            button(text("Lock").size(12).color(TEXT_PRIMARY))
+                .padding([5, 10])
+                .style(secondary_button_style)
+                .on_press(Message::LockNow),
         ]
         .spacing(8)
         .align_y(Alignment::Center),
-        row![
-            button(
-                text(if props.show_change_password {
-                    "Hide Change Password"
-                } else {
-                    "Change Master Password"
+    )
+    .width(Length::Fill)
+    .padding([8, 12])
+    .style(|_| container::Style {
+        background: Some(Background::Color(BG_CARD)),
+        ..container::Style::default()
+    });
+
+    let mut root: Column<'a, Message> = column![toolbar, rule::horizontal(1)];
+
+    if props.show_vault_panel {
+        let timeout_btn = |label: &'static str, value: AutoLockTimeout| {
+            let active = props.auto_lock == value;
+            button(text(label).size(12))
+                .padding([6, 12])
+                .style(move |theme, status| {
+                    if active {
+                        primary_button_style(theme, status)
+                    } else {
+                        secondary_button_style(theme, status)
+                    }
                 })
-                .size(13)
-            )
-            .padding([7, 14])
-            .style(secondary_button_style)
-            .on_press(Message::ToggleChangePassword),
-        ],
-    ]
-    .spacing(12);
-
-    if props.show_change_password {
-        let strength = PasswordStrength::evaluate(props.new_password);
-        let mut cur_input = text_input("Current master password", props.current_password)
-            .id(current_password_input_id())
-            .secure(true)
-            .padding(9)
-            .style(input_style);
-        let mut new_input = text_input("New master password", props.new_password)
-            .secure(true)
-            .padding(9)
-            .style(input_style);
-        let mut conf_input = text_input("Confirm new master password", props.confirm_new_password)
-            .secure(true)
-            .padding(9)
-            .style(input_style);
-
-        if !props.busy {
-            cur_input = cur_input.on_input(Message::CurrentPasswordChanged);
-            new_input = new_input.on_input(Message::NewPasswordChanged);
-            conf_input = conf_input
-                .on_input(Message::ConfirmNewPasswordChanged)
-                .on_submit(Message::SubmitChangePassword);
-        }
-
-        let save_label = if props.busy {
-            format!("{spinner} Re-wrapping DEK (Argon2id)...")
-        } else {
-            "Update Master Password".to_string()
+                .on_press(Message::SetAutoLock(value))
         };
-        let mut save_btn = button(text(save_label).size(13))
-            .padding([8, 16])
-            .style(primary_button_style);
-        if !props.busy {
-            save_btn = save_btn.on_press(Message::SubmitChangePassword);
+
+        let sleep_btn = button(
+            text(if props.lock_on_sleep {
+                "Lock on OS sleep: ON"
+            } else {
+                "Lock on OS sleep: OFF"
+            })
+            .size(12),
+        )
+        .padding([6, 12])
+        .style(move |theme, status| {
+            if props.lock_on_sleep {
+                primary_button_style(theme, status)
+            } else {
+                secondary_button_style(theme, status)
+            }
+        })
+        .on_press(Message::ToggleLockOnSleep);
+
+        let mut security_col: Column<'a, Message> = column![
+            row![
+                text(format!("Vault {short_id}...  |  {}", props.vault_path))
+                    .size(12)
+                    .color(TEXT_MUTED)
+                    .width(Length::Fill),
+                text("Lock shortcut: Ctrl+Shift+L")
+                    .size(11)
+                    .color(TEXT_MUTED),
+            ]
+            .align_y(Alignment::Center),
+            row![
+                text("Idle auto-lock:").size(12).color(TEXT_MUTED),
+                timeout_btn("5 min", AutoLockTimeout::FiveMinutes),
+                timeout_btn("15 min", AutoLockTimeout::FifteenMinutes),
+                timeout_btn("Never", AutoLockTimeout::Never),
+                Space::new().width(8),
+                sleep_btn,
+                Space::new().width(8),
+                button(
+                    text(if props.show_change_password {
+                        "Hide Change Password"
+                    } else {
+                        "Change Master Password"
+                    })
+                    .size(12)
+                )
+                .padding([6, 12])
+                .style(secondary_button_style)
+                .on_press(Message::ToggleChangePassword),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        ]
+        .spacing(10);
+
+        if props.show_change_password {
+            let strength = PasswordStrength::evaluate(props.new_password);
+            let mut cur_input = text_input("Current master password", props.current_password)
+                .id(current_password_input_id())
+                .secure(true)
+                .padding(8)
+                .style(input_style);
+            let mut new_input = text_input("New master password", props.new_password)
+                .secure(true)
+                .padding(8)
+                .style(input_style);
+            let mut conf_input =
+                text_input("Confirm new master password", props.confirm_new_password)
+                    .secure(true)
+                    .padding(8)
+                    .style(input_style);
+
+            if !props.busy {
+                cur_input = cur_input.on_input(Message::CurrentPasswordChanged);
+                new_input = new_input.on_input(Message::NewPasswordChanged);
+                conf_input = conf_input
+                    .on_input(Message::ConfirmNewPasswordChanged)
+                    .on_submit(Message::SubmitChangePassword);
+            }
+
+            let save_label = if props.busy {
+                format!("{spinner} Re-wrapping DEK (Argon2id)...")
+            } else {
+                "Update Master Password".to_string()
+            };
+            let mut save_btn = button(text(save_label).size(12))
+                .padding([7, 14])
+                .style(primary_button_style);
+            if !props.busy {
+                save_btn = save_btn.on_press(Message::SubmitChangePassword);
+            }
+
+            security_col = security_col.push(
+                container(
+                    column![
+                        cur_input,
+                        new_input,
+                        text(strength.label()).size(12).color(strength.color()),
+                        conf_input,
+                        save_btn,
+                    ]
+                    .spacing(8)
+                    .max_width(420),
+                )
+                .padding(12)
+                .style(|_| container::Style {
+                    background: Some(Background::Color(BG_WINDOW)),
+                    border: Border {
+                        color: BORDER_SUBTLE,
+                        width: 1.0,
+                        radius: 6.0.into(),
+                    },
+                    ..container::Style::default()
+                }),
+            );
         }
 
-        security_col = security_col.push(
-            container(
-                column![
-                    cur_input,
-                    new_input,
-                    text(strength.label()).size(12).color(strength.color()),
-                    conf_input,
-                    save_btn,
-                ]
-                .spacing(8)
-                .max_width(420),
+        if let Some(msg) = props.status_message {
+            security_col = security_col.push(success_banner(msg));
+        }
+        if let Some(err) = props.error {
+            security_col = security_col.push(error_banner(err));
+        }
+
+        root = root
+            .push(
+                container(security_col)
+                    .width(Length::Fill)
+                    .padding([12, 16])
+                    .style(|_| container::Style {
+                        background: Some(Background::Color(BG_CARD)),
+                        ..container::Style::default()
+                    }),
             )
-            .padding(14)
+            .push(rule::horizontal(1));
+    }
+
+    if props.search_open {
+        let count_text = if let Some(err) = props.search_error {
+            text(err).size(12).color(DANGER)
+        } else if props.search_query.is_empty() {
+            text("Type to search scrollback").size(12).color(TEXT_MUTED)
+        } else if props.search_match_count == 0 {
+            text("No matches").size(12).color(WARNING)
+        } else {
+            let current = props.search_active_match.map_or(1, |i| i + 1);
+            text(format!("{current} / {}", props.search_match_count))
+                .size(12)
+                .color(TEXT_MUTED)
+        };
+
+        let search_bar = container(
+            row![
+                text_input("Search scrollback...", props.search_query)
+                    .id(search_input_id())
+                    .padding([6, 10])
+                    .size(13)
+                    .width(Length::Fixed(280.0))
+                    .style(input_style)
+                    .on_input(Message::SearchQueryChanged)
+                    .on_submit(Message::SearchNext),
+                count_text,
+                button(text("Aa").size(12))
+                    .padding([5, 8])
+                    .style(move |theme, status| {
+                        if props.search_case_sensitive {
+                            primary_button_style(theme, status)
+                        } else {
+                            secondary_button_style(theme, status)
+                        }
+                    })
+                    .on_press(Message::ToggleSearchCase),
+                button(text(".*").size(12))
+                    .padding([5, 8])
+                    .style(move |theme, status| {
+                        if props.search_regex {
+                            primary_button_style(theme, status)
+                        } else {
+                            secondary_button_style(theme, status)
+                        }
+                    })
+                    .on_press(Message::ToggleSearchRegex),
+                button(text("Prev").size(12))
+                    .padding([5, 9])
+                    .style(secondary_button_style)
+                    .on_press(Message::SearchPrev),
+                button(text("Next").size(12))
+                    .padding([5, 9])
+                    .style(secondary_button_style)
+                    .on_press(Message::SearchNext),
+                Space::new().width(Length::Fill),
+                button(text("Close (Esc)").size(12))
+                    .padding([5, 9])
+                    .style(secondary_button_style)
+                    .on_press(Message::CloseSearch),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        )
+        .width(Length::Fill)
+        .padding([7, 12])
+        .style(|_| container::Style {
+            background: Some(Background::Color(BG_CARD)),
+            ..container::Style::default()
+        });
+
+        root = root.push(search_bar).push(rule::horizontal(1));
+    }
+
+    if let Some(err) = props.terminal_error {
+        root = root.push(
+            container(
+                row![
+                    text(format!("Terminal error: {err}"))
+                        .size(12)
+                        .color(DANGER)
+                        .width(Length::Fill),
+                    button(text("Retry").size(12))
+                        .padding([5, 10])
+                        .style(primary_button_style)
+                        .on_press(Message::RestartTerminal),
+                ]
+                .spacing(10)
+                .align_y(Alignment::Center),
+            )
+            .width(Length::Fill)
+            .padding([8, 12])
             .style(|_| container::Style {
-                background: Some(Background::Color(BG_WINDOW)),
-                border: Border {
-                    color: BORDER_SUBTLE,
-                    width: 1.0,
-                    radius: 6.0.into(),
-                },
+                background: Some(Background::Color(BG_INPUT)),
+                ..container::Style::default()
+            }),
+        );
+    } else if props.terminal_exited {
+        root = root.push(
+            container(
+                row![
+                    text("Local shell session exited.")
+                        .size(12)
+                        .color(WARNING)
+                        .width(Length::Fill),
+                    button(text("Restart Shell").size(12))
+                        .padding([5, 10])
+                        .style(primary_button_style)
+                        .on_press(Message::RestartTerminal),
+                ]
+                .spacing(10)
+                .align_y(Alignment::Center),
+            )
+            .width(Length::Fill)
+            .padding([8, 12])
+            .style(|_| container::Style {
+                background: Some(Background::Color(BG_INPUT)),
                 ..container::Style::default()
             }),
         );
     }
 
-    if let Some(msg) = props.status_message {
-        security_col = security_col.push(success_banner(msg));
-    }
-    if let Some(err) = props.error {
-        security_col = security_col.push(error_banner(err));
-    }
+    root = root.push(terminal_element);
 
-    let security_card = container(security_col)
-        .width(Length::Fill)
-        .padding(18)
-        .style(card_style);
-
-    let next_card = container(
-        column![
-            text("Workspace Ready").size(16).color(TEXT_PRIMARY),
-            text("Vault is unlocked in memory. Local PTY terminal (#14/#15), tab bar & sidebar (#16), and themes (#17) will attach directly here in the remaining Phase 1 tasks.")
-                .size(13)
-                .color(TEXT_MUTED),
-        ]
-        .spacing(6),
-    )
-    .width(Length::Fill)
-    .padding(18)
-    .style(card_style);
-
-    let body = column![header, rule::horizontal(1), security_card, next_card]
-        .spacing(16)
-        .max_width(860);
-
-    container(body)
+    container(root)
         .width(Length::Fill)
         .height(Length::Fill)
-        .padding(28)
-        .align_x(Horizontal::Center)
         .style(|_| container::Style {
             background: Some(Background::Color(BG_WINDOW)),
             ..container::Style::default()

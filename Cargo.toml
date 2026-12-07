@@ -18,13 +18,16 @@ publish = false
 [workspace.dependencies]
 rift-core = { path = "crates/rift-core" }
 rift-crypto = { path = "crates/rift-crypto" }
+rift-pty = { path = "crates/rift-pty" }
+rift-term = { path = "crates/rift-term" }
 rift-vault = { path = "crates/rift-vault" }
 
+alacritty_terminal = { version = "0.26", default-features = false }
 argon2 = { version = "0.6", default-features = false, features = ["alloc", "zeroize"] }
 bytes = "1"
 chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc", "zeroize"] }
 getrandom = "0.4"
-iced = { version = "0.14", default-features = false, features = ["tiny-skia", "crisp", "tokio"] }
+iced = { version = "0.14", default-features = false, features = ["tiny-skia", "crisp", "tokio", "canvas", "advanced"] }
 mimalloc = "0.1"
 parking_lot = "0.13"
 portable-pty = "0.9"
