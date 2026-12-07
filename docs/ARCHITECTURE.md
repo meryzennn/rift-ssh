@@ -182,9 +182,9 @@ panic = "abort"
 1. **Master Password** (never persisted, wrapped in `Zeroizing<String>`).
 2. **Salt** (32 random bytes stored in `vault_meta`).
 3. **Key Encryption Key (KEK):** Derived via `Argon2id` (`m=65536 KiB`, `t=3`, `p=4`, 32-byte output) inside a blocking task whose memory is immediately dropped & zeroized after unwrapping the DEK.
-4. **Data Encryption Key (DEK):** Random 32-byte symmetric key stored in `vault_meta.encrypted_dek`, wrapped by `KEK` with `XChaCha20-Poly1305` (24-byte random nonce). Changing the Master Password only re-wraps the DEK.
+4. **Data Encryption Key (DEK):** Random 32-byte symmetric key stored in `vault_meta.encrypted_dek` as a self-contained BLOB (`nonce(24) || ciphertext`), wrapped by `KEK` with `XChaCha20-Poly1305` using a fresh 24-byte random nonce and AAD `vault_meta:1:encrypted_dek:<schema_version>`. Changing the Master Password generates a fresh nonce and re-wraps only the DEK.
 5. **Biometric Unlock (Optional):** Unwrapped `DEK` stored in OS Keychain (`keyring`), gated behind native Windows Hello / Touch ID / Polkit verification.
-6. **Record Encryption:** Sensitive columns (`password_enc`, `private_key_enc`, `passphrase_enc`, `notes_enc`, `config_enc`) and BYO-Sync blobs are encrypted with `DEK` + unique 24-byte nonce + AAD (`table_name:record_id:schema_version`).
+6. **Record Encryption:** Every encrypted value (`encrypted_dek`, `private_key_enc`, `passphrase_enc`, `password_enc`, `notes_enc`, `config_enc`, and BYO-Sync blobs) is stored as a single self-contained BLOB `nonce(24) || ciphertext` encrypted with `XChaCha20-Poly1305` using a fresh cryptographically random 24-byte nonce per encryption (never shared across columns or reused on updates). Database columns bind their exact location in AAD as `table:record_id:column:schema_version` (preventing cross-row and cross-column ciphertext swapping); BYO-Sync blobs bind `sync:<entity_type>:<entity_id>:<schema_version>`. `rift-crypto` unit tests must assert that encrypting the same plaintext twice always produces distinct nonces and that tampered ciphertext, wrong keys, or mismatched row/column AAD fail authentication.
 
 ---
 
@@ -197,8 +197,7 @@ CREATE TABLE vault_meta (
     kdf_algorithm   TEXT NOT NULL DEFAULT 'argon2id',
     kdf_params_json TEXT NOT NULL,
     kdf_salt        BLOB NOT NULL,
-    encrypted_dek   BLOB NOT NULL,
-    dek_nonce       BLOB NOT NULL,
+    encrypted_dek   BLOB NOT NULL,             -- XChaCha20-Poly1305: nonce(24) || ciphertext
     vault_id        TEXT NOT NULL,
     created_at      INTEGER NOT NULL,
     updated_at      INTEGER NOT NULL
@@ -220,9 +219,8 @@ CREATE TABLE ssh_keys (
     key_type        TEXT NOT NULL,             -- ed25519 | ecdsa | rsa | fido2
     public_key      TEXT NOT NULL,
     fingerprint     TEXT NOT NULL,
-    private_key_enc BLOB,                      -- XChaCha20-Poly1305 ciphertext
-    passphrase_enc  BLOB,
-    nonce           BLOB NOT NULL,
+    private_key_enc BLOB,                      -- XChaCha20-Poly1305: nonce(24) || ciphertext
+    passphrase_enc  BLOB,                      -- XChaCha20-Poly1305: nonce(24) || ciphertext
     updated_at      INTEGER NOT NULL
 );
 
@@ -236,16 +234,14 @@ CREATE TABLE hosts (
     username        TEXT,
     auth_method     TEXT NOT NULL DEFAULT 'key', -- password | key | agent | interactive
     ssh_key_id      TEXT REFERENCES ssh_keys(id) ON DELETE SET NULL,
-    password_enc    BLOB,
-    password_nonce  BLOB,
+    password_enc    BLOB,                      -- XChaCha20-Poly1305: nonce(24) || ciphertext
     jump_host_id    TEXT REFERENCES hosts(id) ON DELETE SET NULL,
     agent_forward   INTEGER NOT NULL DEFAULT 0,
     environment     TEXT NOT NULL DEFAULT 'dev', -- prod | staging | dev | lab
     tags_json       TEXT NOT NULL DEFAULT '[]',
     theme_override  TEXT,
     hud_enabled     INTEGER NOT NULL DEFAULT 1,
-    notes_enc       BLOB,
-    notes_nonce     BLOB,
+    notes_enc       BLOB,                      -- XChaCha20-Poly1305: nonce(24) || ciphertext
     extra_cfg_json  TEXT NOT NULL DEFAULT '{}', -- serial baud/parity, keepalive, startup cmd
     last_used_at    INTEGER,
     updated_at      INTEGER NOT NULL
@@ -302,8 +298,7 @@ CREATE TABLE tombstones (
 CREATE TABLE sync_state (
     id              INTEGER PRIMARY KEY CHECK (id = 1),
     provider        TEXT NOT NULL,             -- none | git | s3 | webdav | folder
-    config_enc      BLOB,
-    config_nonce    BLOB,
+    config_enc      BLOB,                      -- XChaCha20-Poly1305: nonce(24) || ciphertext
     last_sync_at    INTEGER,
     last_revision   TEXT
 );
@@ -314,9 +309,9 @@ CREATE TABLE sync_state (
 ## 8. BYO-Sync Protocol
 
 1. **Per-Entity Encrypted Layout:**
-   - `manifest.json` (`vault_id`, `schema_version`, `kdf_salt`, `kdf_params`, `encrypted_dek`, `dek_nonce`, `revision`).
-   - `entities/<entity_type>/<entity_id>.riftenc` — Individual XChaCha20-Poly1305 encrypted JSON payloads.
-   - `tombstones.riftenc` — Encrypted deletion log.
+   - `manifest.json` (`vault_id`, `schema_version`, `kdf_salt`, `kdf_params`, `encrypted_dek`, `revision`), where `encrypted_dek` is base64-encoded `nonce(24) || ciphertext`.
+   - `entities/<entity_type>/<entity_id>.riftenc` — Individual XChaCha20-Poly1305 encrypted JSON payloads (`nonce(24) || ciphertext`).
+   - `tombstones.riftenc` — Encrypted deletion log (`nonce(24) || ciphertext`).
 2. **Conflict-Free Merging:** Per-entity files eliminate Git/S3 conflicts when different hosts are edited across Windows, macOS, and Linux simultaneously. Last-Write-Wins (`updated_at`) with tombstone dominance (`deleted_at > updated_at`).
 
 ---
