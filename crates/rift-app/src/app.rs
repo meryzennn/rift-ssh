@@ -11,8 +11,8 @@ use iced::futures::SinkExt;
 use iced::keyboard::{self, Key, Modifiers, key::Named};
 use iced::mouse;
 use iced::widget::canvas::Cache;
-use iced::widget::{container, operation, text};
-use iced::{Alignment, Element, Length, Subscription, Task, Theme, window};
+use iced::widget::{button, column, container, operation, text};
+use iced::{Alignment, Element, Length, Size, Subscription, Task, Theme, window};
 use rift_pty::{PtyDimensions, PtySession, PtySpawnConfig, ShellProfile, detect_shells};
 use rift_term::{
     DEFAULT_COALESCE_INTERVAL, DEFAULT_SCROLLBACK_LINES, KeyModifiers, SearchMatch, TerminalEngine,
@@ -22,15 +22,20 @@ use rift_vault::{SecretString, Vault, VaultMeta};
 use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
+use crate::power::{
+    CURSOR_BLINK_INTERVAL, PowerManager, active_tab_after_close, next_tab_index, prev_tab_index,
+};
 use crate::views::unlock::{
-    self, LockViewProps, SetupViewProps, UnlockedViewProps, confirm_input_id,
-    current_password_input_id, password_input_id, search_input_id, validate_setup_passwords,
+    self, LockViewProps, SetupViewProps, TEXT_MUTED, TabSummary, UnlockedViewProps,
+    confirm_input_id, current_password_input_id, password_input_id, search_input_id,
+    secondary_button_style, validate_setup_passwords,
 };
 use crate::widgets::terminal_view::{CellMetrics, TerminalAction, TerminalView, map_iced_key};
 
 const WATCHDOG_TICK_SECS: u64 = 15;
 const SLEEP_JUMP_THRESHOLD_SECS: u64 = 35;
 const SPINNER_TICK_MS: u64 = 120;
+const MAX_TAB_TITLE_CHARS: usize = 24;
 
 /// Tracks last mouse movement timestamp without dispatching Elm messages on hover (0% hover overhead).
 static LAST_MOUSE_MOVE_EPOCH_SECS: AtomicU64 = AtomicU64::new(0);
@@ -172,6 +177,7 @@ pub fn resolve_vault_path_from(
 #[derive(Clone)]
 pub struct SpawnedTerminal {
     pub session_id: u64,
+    pub replace_tab_id: Option<u64>,
     pub shell: ShellProfile,
     pub pty: Arc<PtySession>,
     pub engine: TerminalEngine,
@@ -180,19 +186,20 @@ pub struct SpawnedTerminal {
     pub rows: usize,
 }
 
-struct LocalTerminal {
+struct TerminalTab {
     session_id: u64,
     shell: ShellProfile,
     pty: Arc<PtySession>,
     engine: TerminalEngine,
     cancel: CancellationToken,
-    cache: Cache,
+    grid_cache: Cache,
+    cursor_cache: Cache,
     cols: usize,
     rows: usize,
     exited: bool,
 }
 
-impl LocalTerminal {
+impl TerminalTab {
     fn from_spawned(spawned: SpawnedTerminal) -> Self {
         Self {
             session_id: spawned.session_id,
@@ -200,10 +207,45 @@ impl LocalTerminal {
             pty: spawned.pty,
             engine: spawned.engine,
             cancel: spawned.cancel,
-            cache: Cache::new(),
+            grid_cache: Cache::new(),
+            cursor_cache: Cache::new(),
             cols: spawned.cols,
             rows: spawned.rows,
             exited: false,
+        }
+    }
+
+    fn display_title(&self) -> String {
+        let raw = self
+            .engine
+            .title()
+            .filter(|t| !t.trim().is_empty())
+            .unwrap_or_else(|| self.shell.label.clone());
+        truncate_title(&raw, MAX_TAB_TITLE_CHARS)
+    }
+
+    fn clear_all_caches(&self) {
+        self.grid_cache.clear();
+        self.cursor_cache.clear();
+    }
+
+    fn resize_if_needed(&mut self, cols: usize, rows: usize) {
+        if self.cols == cols && self.rows == rows {
+            return;
+        }
+        self.cols = cols;
+        self.rows = rows;
+        let _ = self.engine.resize(cols, rows);
+        let _ = self.pty.resize(PtyDimensions {
+            cols: cols.min(usize::from(u16::MAX)) as u16,
+            rows: rows.min(usize::from(u16::MAX)) as u16,
+        });
+        self.clear_all_caches();
+    }
+
+    fn sync_exit_state(&mut self) {
+        if self.cancel.is_cancelled() {
+            self.exited = true;
         }
     }
 
@@ -213,9 +255,19 @@ impl LocalTerminal {
     }
 }
 
-impl Drop for LocalTerminal {
+impl Drop for TerminalTab {
     fn drop(&mut self) {
         self.shutdown();
+    }
+}
+
+fn truncate_title(raw: &str, max_chars: usize) -> String {
+    let mut chars = raw.chars();
+    let taken: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() {
+        format!("{taken}…")
+    } else {
+        taken
     }
 }
 
@@ -245,6 +297,7 @@ pub enum Message {
     LockNow,
     SetAutoLock(AutoLockTimeout),
     ToggleLockOnSleep,
+    ToggleSidebar,
     ToggleVaultPanel,
     ToggleChangePassword,
     CurrentPasswordChanged(String),
@@ -252,8 +305,11 @@ pub enum Message {
     ConfirmNewPasswordChanged(String),
     SubmitChangePassword,
     PasswordUpdated(Result<(), String>),
-    SelectShell(String),
-    RestartTerminal,
+    OpenShellTab(String),
+    NewDefaultTab,
+    SwitchTab(usize),
+    CloseTab(u64),
+    RestartActiveTab,
     TerminalSpawned(Result<SpawnedTerminal, String>),
     TerminalRedraw(u64),
     TerminalExited(u64),
@@ -264,6 +320,10 @@ pub enum Message {
         text: Option<String>,
         captured: bool,
     },
+    WindowFocused(bool),
+    WindowResized(Size),
+    CloseRequested(window::Id),
+    CursorBlinkTick,
     CopySelection,
     PasteClipboard,
     ClipboardRead(Option<String>),
@@ -297,6 +357,7 @@ impl fmt::Debug for Message {
             Self::LockNow => f.write_str("LockNow"),
             Self::SetAutoLock(t) => write!(f, "SetAutoLock({t:?})"),
             Self::ToggleLockOnSleep => f.write_str("ToggleLockOnSleep"),
+            Self::ToggleSidebar => f.write_str("ToggleSidebar"),
             Self::ToggleVaultPanel => f.write_str("ToggleVaultPanel"),
             Self::ToggleChangePassword => f.write_str("ToggleChangePassword"),
             Self::CurrentPasswordChanged(_) => f.write_str("CurrentPasswordChanged([REDACTED])"),
@@ -306,13 +367,20 @@ impl fmt::Debug for Message {
             }
             Self::SubmitChangePassword => f.write_str("SubmitChangePassword"),
             Self::PasswordUpdated(res) => write!(f, "PasswordUpdated(ok={})", res.is_ok()),
-            Self::SelectShell(id) => write!(f, "SelectShell({id})"),
-            Self::RestartTerminal => f.write_str("RestartTerminal"),
+            Self::OpenShellTab(id) => write!(f, "OpenShellTab({id})"),
+            Self::NewDefaultTab => f.write_str("NewDefaultTab"),
+            Self::SwitchTab(idx) => write!(f, "SwitchTab({idx})"),
+            Self::CloseTab(id) => write!(f, "CloseTab({id})"),
+            Self::RestartActiveTab => f.write_str("RestartActiveTab"),
             Self::TerminalSpawned(res) => write!(f, "TerminalSpawned(ok={})", res.is_ok()),
             Self::TerminalRedraw(id) => write!(f, "TerminalRedraw({id})"),
             Self::TerminalExited(id) => write!(f, "TerminalExited({id})"),
             Self::TerminalAction(action) => write!(f, "TerminalAction({action:?})"),
             Self::UnlockedKeyEvent { .. } => f.write_str("UnlockedKeyEvent([REDACTED])"),
+            Self::WindowFocused(focused) => write!(f, "WindowFocused({focused})"),
+            Self::WindowResized(size) => write!(f, "WindowResized({size:?})"),
+            Self::CloseRequested(id) => write!(f, "CloseRequested({id:?})"),
+            Self::CursorBlinkTick => f.write_str("CursorBlinkTick"),
             Self::CopySelection => f.write_str("CopySelection"),
             Self::PasteClipboard => f.write_str("PasteClipboard"),
             Self::ClipboardRead(_) => f.write_str("ClipboardRead([REDACTED])"),
@@ -348,6 +416,7 @@ pub struct RiftApp {
     password: Zeroizing<String>,
     confirm_password: Zeroizing<String>,
     show_password: bool,
+    sidebar_open: bool,
     show_vault_panel: bool,
     show_change_password: bool,
     current_password: Zeroizing<String>,
@@ -358,11 +427,12 @@ pub struct RiftApp {
     error: Option<String>,
     status_message: Option<String>,
     watchdog: IdleWatchdog,
+    power: PowerManager,
     last_seen_mouse_epoch: u64,
     shells: Vec<ShellProfile>,
-    active_shell_id: Option<String>,
     next_session_id: u64,
-    terminal: Option<LocalTerminal>,
+    tabs: Vec<TerminalTab>,
+    active_tab: Option<usize>,
     terminal_error: Option<String>,
     terminal_grid_hint: (usize, usize),
     metrics: CellMetrics,
@@ -393,6 +463,7 @@ impl RiftApp {
             password: Zeroizing::new(String::new()),
             confirm_password: Zeroizing::new(String::new()),
             show_password: false,
+            sidebar_open: true,
             show_vault_panel: false,
             show_change_password: false,
             current_password: Zeroizing::new(String::new()),
@@ -403,11 +474,12 @@ impl RiftApp {
             error: None,
             status_message: None,
             watchdog: IdleWatchdog::new(AutoLockTimeout::FiveMinutes, true, now_mono, now_wall),
+            power: PowerManager::new(true),
             last_seen_mouse_epoch: 0,
             shells: Vec::new(),
-            active_shell_id: None,
             next_session_id: 1,
-            terminal: None,
+            tabs: Vec::new(),
+            active_tab: None,
             terminal_error: None,
             terminal_grid_hint: (
                 usize::from(PtyDimensions::DEFAULT.cols),
@@ -456,11 +528,8 @@ impl RiftApp {
             Screen::Setup => "RiftSSH — Create Master Vault".into(),
             Screen::Locked { .. } => "RiftSSH — Locked".into(),
             Screen::Unlocked { .. } => {
-                if let Some(term) = &self.terminal {
-                    if let Some(title) = term.engine.title() {
-                        return format!("RiftSSH — {title}");
-                    }
-                    return format!("RiftSSH — {}", term.shell.label);
+                if let Some(tab) = self.active_tab_ref() {
+                    return format!("RiftSSH — {}", tab.display_title());
                 }
                 "RiftSSH".into()
             }
@@ -469,6 +538,23 @@ impl RiftApp {
 
     pub fn theme(&self) -> Theme {
         Theme::Dark
+    }
+
+    fn active_tab_ref(&self) -> Option<&TerminalTab> {
+        self.active_tab.and_then(|idx| self.tabs.get(idx))
+    }
+
+    fn active_tab_mut(&mut self) -> Option<&mut TerminalTab> {
+        self.active_tab.and_then(|idx| self.tabs.get_mut(idx))
+    }
+
+    fn is_terminal_focused(&self) -> bool {
+        matches!(self.screen, Screen::Unlocked { .. })
+            && self.power.is_window_focused()
+            && !self.power.is_window_minimized()
+            && !self.search_open
+            && !(self.show_vault_panel && self.show_change_password)
+            && self.active_tab_ref().is_some()
     }
 
     fn clear_auth_inputs(&mut self) {
@@ -501,12 +587,7 @@ impl RiftApp {
         operation::focus(password_input_id())
     }
 
-    fn preferred_shell(&self) -> Option<ShellProfile> {
-        if let Some(active_id) = &self.active_shell_id
-            && let Some(found) = self.shells.iter().find(|s| &s.id == active_id)
-        {
-            return Some(found.clone());
-        }
+    fn default_shell(&self) -> Option<ShellProfile> {
         self.shells
             .iter()
             .find(|s| s.is_default)
@@ -514,24 +595,67 @@ impl RiftApp {
             .cloned()
     }
 
-    fn spawn_shell_task(&mut self, shell: ShellProfile) -> Task<Message> {
-        if let Some(old) = self.terminal.take() {
-            old.shutdown();
-        }
+    fn spawn_tab_task(
+        &mut self,
+        shell: ShellProfile,
+        replace_tab_id: Option<u64>,
+    ) -> Task<Message> {
         self.terminal_error = None;
-        self.active_shell_id = Some(shell.id.clone());
-        self.search_matches.clear();
-        self.search_active_match = None;
-        self.search_error = None;
-
         let session_id = self.next_session_id;
         self.next_session_id = self.next_session_id.wrapping_add(1);
         let (cols, rows) = self.terminal_grid_hint;
 
         Task::perform(
-            async move { spawn_local_terminal(session_id, shell, cols, rows) },
+            async move { spawn_local_terminal(session_id, replace_tab_id, shell, cols, rows) },
             Message::TerminalSpawned,
         )
+    }
+
+    fn activate_tab(&mut self, index: usize) {
+        if index >= self.tabs.len() {
+            return;
+        }
+        self.active_tab = Some(index);
+        self.power.reset_cursor_blink();
+        let (hint_cols, hint_rows) = self.terminal_grid_hint;
+        if let Some(tab) = self.tabs.get_mut(index) {
+            tab.sync_exit_state();
+            tab.resize_if_needed(hint_cols, hint_rows);
+            tab.engine.mark_dirty();
+            tab.clear_all_caches();
+        }
+        if self.search_open {
+            self.recompute_search();
+        } else {
+            self.search_matches.clear();
+            self.search_active_match = None;
+        }
+    }
+
+    fn close_tab_by_id(&mut self, tab_id: u64) {
+        let Some(pos) = self.tabs.iter().position(|t| t.session_id == tab_id) else {
+            return;
+        };
+        let removed = self.tabs.remove(pos);
+        drop(removed);
+        self.active_tab = active_tab_after_close(self.active_tab, pos, self.tabs.len());
+        if let Some(new_idx) = self.active_tab {
+            self.activate_tab(new_idx);
+        } else {
+            self.search_open = false;
+            self.search_matches.clear();
+            self.search_active_match = None;
+        }
+    }
+
+    fn refresh_active_tab_after_resume(&mut self) {
+        let (hint_cols, hint_rows) = self.terminal_grid_hint;
+        if let Some(tab) = self.active_tab_mut() {
+            tab.sync_exit_state();
+            tab.resize_if_needed(hint_cols, hint_rows);
+            tab.engine.mark_dirty();
+            tab.clear_all_caches();
+        }
     }
 
     fn recompute_search(&mut self) {
@@ -539,22 +663,26 @@ impl RiftApp {
         self.search_matches.clear();
         self.search_active_match = None;
 
-        let Some(term) = &self.terminal else {
+        let Some(active_idx) = self.active_tab else {
+            return;
+        };
+        let Some(tab) = self.tabs.get(active_idx) else {
             return;
         };
         if self.search_query.is_empty() {
-            term.cache.clear();
+            tab.grid_cache.clear();
             return;
         }
-        match term.engine.search_scrollback(
+        let result = tab.engine.search_scrollback(
             &self.search_query,
             self.search_case_sensitive,
             self.search_regex,
-        ) {
+        );
+        match result {
             Ok(matches) => {
                 if !matches.is_empty() {
                     let idx = matches.len() - 1;
-                    term.engine.scroll_to_line(matches[idx].start.line);
+                    tab.engine.scroll_to_line(matches[idx].start.line);
                     self.search_active_match = Some(idx);
                 }
                 self.search_matches = matches;
@@ -563,7 +691,9 @@ impl RiftApp {
                 self.search_error = Some(err.to_string());
             }
         }
-        term.cache.clear();
+        if let Some(tab) = self.tabs.get(active_idx) {
+            tab.clear_all_caches();
+        }
     }
 
     fn step_search(&mut self, forward: bool) {
@@ -577,19 +707,21 @@ impl RiftApp {
             None => 0,
         };
         self.search_active_match = Some(next);
-        if let Some(term) = &self.terminal {
-            term.engine
-                .scroll_to_line(self.search_matches[next].start.line);
-            term.cache.clear();
+        let target_line = self.search_matches[next].start.line;
+        if let Some(tab) = self.active_tab_ref() {
+            tab.engine.scroll_to_line(target_line);
+            tab.clear_all_caches();
         }
     }
 
-    fn send_bytes_to_terminal(&self, bytes: Vec<u8>) {
-        if let Some(term) = &self.terminal
-            && !term.exited
+    fn send_bytes_to_active_tab(&mut self, bytes: Vec<u8>) {
+        self.power.reset_cursor_blink();
+        if let Some(tab) = self.active_tab_ref()
+            && !tab.exited
         {
-            term.engine.scroll_to_bottom();
-            let _ = term.pty.try_write(bytes);
+            tab.engine.scroll_to_bottom();
+            tab.cursor_cache.clear();
+            let _ = tab.pty.try_write(bytes);
         }
     }
 
@@ -598,57 +730,48 @@ impl RiftApp {
         match action {
             TerminalAction::Resize { cols, rows } => {
                 self.terminal_grid_hint = (cols, rows);
-                if let Some(term) = &mut self.terminal
-                    && (term.cols != cols || term.rows != rows)
-                {
-                    term.cols = cols;
-                    term.rows = rows;
-                    let _ = term.engine.resize(cols, rows);
-                    let _ = term.pty.resize(PtyDimensions {
-                        cols: cols.min(usize::from(u16::MAX)) as u16,
-                        rows: rows.min(usize::from(u16::MAX)) as u16,
-                    });
-                    term.cache.clear();
+                if let Some(tab) = self.active_tab_mut() {
+                    tab.resize_if_needed(cols, rows);
                 }
                 Task::none()
             }
             TerminalAction::SelectionStart { col, row, side, ty } => {
-                if let Some(term) = &self.terminal {
-                    let pt = term.engine.viewport_to_point(col, row);
-                    term.engine.start_selection(pt, side, ty);
-                    term.cache.clear();
+                if let Some(tab) = self.active_tab_ref() {
+                    let pt = tab.engine.viewport_to_point(col, row);
+                    tab.engine.start_selection(pt, side, ty);
+                    tab.grid_cache.clear();
                 }
                 Task::none()
             }
             TerminalAction::SelectionUpdate { col, row, side } => {
-                if let Some(term) = &self.terminal {
-                    let pt = term.engine.viewport_to_point(col, row);
-                    term.engine.update_selection(pt, side);
-                    term.cache.clear();
+                if let Some(tab) = self.active_tab_ref() {
+                    let pt = tab.engine.viewport_to_point(col, row);
+                    tab.engine.update_selection(pt, side);
+                    tab.grid_cache.clear();
                 }
                 Task::none()
             }
             TerminalAction::SelectionFinish { dragged } => {
-                if !dragged && let Some(term) = &self.terminal {
-                    term.engine.clear_selection();
-                    term.cache.clear();
+                if !dragged && let Some(tab) = self.active_tab_ref() {
+                    tab.engine.clear_selection();
+                    tab.grid_cache.clear();
                 }
                 Task::none()
             }
             TerminalAction::ScrollLines(delta) => {
-                if let Some(term) = &self.terminal {
-                    term.engine.scroll(delta);
-                    term.cache.clear();
+                if let Some(tab) = self.active_tab_ref() {
+                    tab.engine.scroll(delta);
+                    tab.clear_all_caches();
                 }
                 Task::none()
             }
             TerminalAction::RightClickCopyOrPaste => {
-                if let Some(term) = &self.terminal
-                    && let Some(selected) = term.engine.selection_to_string()
+                if let Some(tab) = self.active_tab_ref()
+                    && let Some(selected) = tab.engine.selection_to_string()
                     && !selected.is_empty()
                 {
-                    term.engine.clear_selection();
-                    term.cache.clear();
+                    tab.engine.clear_selection();
+                    tab.grid_cache.clear();
                     return clipboard::write(selected);
                 }
                 clipboard::read().map(Message::ClipboardRead)
@@ -678,10 +801,10 @@ impl RiftApp {
             Message::ShellsDetected(shells) => {
                 self.shells = shells;
                 if matches!(self.screen, Screen::Unlocked { .. })
-                    && self.terminal.is_none()
-                    && let Some(shell) = self.preferred_shell()
+                    && self.tabs.is_empty()
+                    && let Some(shell) = self.default_shell()
                 {
-                    return self.spawn_shell_task(shell);
+                    return self.spawn_tab_task(shell, None);
                 }
                 Task::none()
             }
@@ -764,16 +887,16 @@ impl RiftApp {
                 self.status_message = None;
                 self.show_password = false;
                 self.watchdog.reset(Instant::now(), SystemTime::now());
+                self.power.reset_cursor_blink();
                 self.last_seen_mouse_epoch = LAST_MOUSE_MOVE_EPOCH_SECS.load(Ordering::Relaxed);
                 self.screen = Screen::Unlocked { meta };
 
-                if let Some(term) = &self.terminal {
-                    term.engine.mark_dirty();
-                    term.cache.clear();
+                if !self.tabs.is_empty() {
+                    self.refresh_active_tab_after_resume();
                     return Task::none();
                 }
-                if let Some(shell) = self.preferred_shell() {
-                    return self.spawn_shell_task(shell);
+                if let Some(shell) = self.default_shell() {
+                    return self.spawn_tab_task(shell, None);
                 }
                 Task::none()
             }
@@ -797,6 +920,10 @@ impl RiftApp {
             Message::ToggleLockOnSleep => {
                 self.watchdog.lock_on_sleep = !self.watchdog.lock_on_sleep;
                 self.watchdog.reset(Instant::now(), SystemTime::now());
+                Task::none()
+            }
+            Message::ToggleSidebar => {
+                self.sidebar_open = !self.sidebar_open;
                 Task::none()
             }
             Message::ToggleVaultPanel => {
@@ -889,15 +1016,34 @@ impl RiftApp {
                 self.error = Some(err);
                 operation::focus(current_password_input_id())
             }
-            Message::SelectShell(shell_id) => {
+            Message::OpenShellTab(shell_id) => {
                 if let Some(shell) = self.shells.iter().find(|s| s.id == shell_id).cloned() {
-                    return self.spawn_shell_task(shell);
+                    return self.spawn_tab_task(shell, None);
                 }
                 Task::none()
             }
-            Message::RestartTerminal => {
-                if let Some(shell) = self.preferred_shell() {
-                    return self.spawn_shell_task(shell);
+            Message::NewDefaultTab => {
+                if let Some(shell) = self.default_shell() {
+                    return self.spawn_tab_task(shell, None);
+                }
+                Task::none()
+            }
+            Message::SwitchTab(idx) => {
+                self.activate_tab(idx);
+                Task::none()
+            }
+            Message::CloseTab(tab_id) => {
+                self.close_tab_by_id(tab_id);
+                Task::none()
+            }
+            Message::RestartActiveTab => {
+                if let Some(tab) = self.active_tab_ref() {
+                    let shell = tab.shell.clone();
+                    let replace_id = Some(tab.session_id);
+                    return self.spawn_tab_task(shell, replace_id);
+                }
+                if let Some(shell) = self.default_shell() {
+                    return self.spawn_tab_task(shell, None);
                 }
                 Task::none()
             }
@@ -907,48 +1053,86 @@ impl RiftApp {
                     shell = %spawned.shell.label,
                     cols = spawned.cols,
                     rows = spawned.rows,
-                    "local terminal session started"
+                    "local terminal tab started"
                 );
-                let mut local = LocalTerminal::from_spawned(spawned);
+                let replace_id = spawned.replace_tab_id;
+                let mut tab = TerminalTab::from_spawned(spawned);
                 let (hint_cols, hint_rows) = self.terminal_grid_hint;
-                if local.cols != hint_cols || local.rows != hint_rows {
-                    local.cols = hint_cols;
-                    local.rows = hint_rows;
-                    let _ = local.engine.resize(hint_cols, hint_rows);
-                    let _ = local.pty.resize(PtyDimensions {
-                        cols: hint_cols.min(usize::from(u16::MAX)) as u16,
-                        rows: hint_rows.min(usize::from(u16::MAX)) as u16,
-                    });
+                tab.resize_if_needed(hint_cols, hint_rows);
+                tab.engine.mark_dirty();
+                tab.clear_all_caches();
+
+                if let Some(old_id) = replace_id
+                    && let Some(pos) = self.tabs.iter().position(|t| t.session_id == old_id)
+                {
+                    self.tabs[pos] = tab;
+                    self.activate_tab(pos);
+                } else {
+                    self.tabs.push(tab);
+                    self.activate_tab(self.tabs.len() - 1);
                 }
-                local.engine.mark_dirty();
-                local.cache.clear();
-                self.terminal = Some(local);
                 self.terminal_error = None;
                 Task::none()
             }
             Message::TerminalSpawned(Err(err)) => {
-                tracing::error!(error = %err, "failed to spawn local terminal");
+                tracing::error!(error = %err, "failed to spawn local terminal tab");
                 self.terminal_error = Some(err);
                 Task::none()
             }
             Message::TerminalRedraw(session_id) => {
-                if let Some(term) = &self.terminal
-                    && term.session_id == session_id
+                if let Some(tab) = self.active_tab_ref()
+                    && tab.session_id == session_id
                 {
-                    term.cache.clear();
+                    tab.clear_all_caches();
                 }
                 Task::none()
             }
             Message::TerminalExited(session_id) => {
-                if let Some(term) = &mut self.terminal
-                    && term.session_id == session_id
-                {
-                    term.exited = true;
-                    term.cache.clear();
+                if let Some(tab) = self.tabs.iter_mut().find(|t| t.session_id == session_id) {
+                    tab.exited = true;
+                    tab.clear_all_caches();
                 }
                 Task::none()
             }
             Message::TerminalAction(action) => self.handle_terminal_action(action),
+            Message::WindowFocused(focused) => {
+                let resumed = self.power.on_focus_changed(focused);
+                if resumed {
+                    self.refresh_active_tab_after_resume();
+                } else if let Some(tab) = self.active_tab_ref() {
+                    tab.cursor_cache.clear();
+                }
+                Task::none()
+            }
+            Message::WindowResized(size) => {
+                let resumed = self.power.on_window_resized(size.width, size.height);
+                if resumed {
+                    self.refresh_active_tab_after_resume();
+                }
+                Task::none()
+            }
+            Message::CloseRequested(id) => {
+                // Explicitly shut down every PTY tab and wipe vault keys BEFORE the Tokio
+                // runtime begins dropping, so ConPTY/Unix blocking readers unblock immediately.
+                self.active_tab = None;
+                for tab in self.tabs.drain(..) {
+                    tab.shutdown();
+                }
+                if let Some(vault) = &self.vault {
+                    vault.lock();
+                }
+                self.clear_auth_inputs();
+                self.clear_change_password_inputs();
+                window::close(id).chain(iced::exit())
+            }
+            Message::CursorBlinkTick => {
+                self.power.on_blink_tick();
+                if let Some(tab) = self.active_tab_ref() {
+                    // Only redraw the tiny cursor rectangle; never invalidate grid_cache!
+                    tab.cursor_cache.clear();
+                }
+                Task::none()
+            }
             Message::UnlockedKeyEvent {
                 key,
                 modifiers,
@@ -966,24 +1150,54 @@ impl RiftApp {
                 );
                 match action {
                     UnlockedKeyAction::Lock => self.lock_vault(LockReason::Manual),
-                    UnlockedKeyAction::OpenSearch => {
-                        self.search_open = true;
-                        operation::focus(search_input_id())
+                    UnlockedKeyAction::ToggleSidebar => {
+                        self.sidebar_open = !self.sidebar_open;
+                        Task::none()
                     }
-                    UnlockedKeyAction::CloseSearch => {
-                        self.search_open = false;
-                        self.search_matches.clear();
-                        self.search_active_match = None;
-                        self.search_error = None;
-                        if let Some(term) = &self.terminal {
-                            term.cache.clear();
+                    UnlockedKeyAction::NewTab => self.update(Message::NewDefaultTab),
+                    UnlockedKeyAction::CloseTab => {
+                        if let Some(id) = self.active_tab_ref().map(|t| t.session_id) {
+                            self.close_tab_by_id(id);
                         }
                         Task::none()
                     }
+                    UnlockedKeyAction::NextTab => {
+                        if let Some(curr) = self.active_tab
+                            && let Some(next) = next_tab_index(curr, self.tabs.len())
+                        {
+                            self.activate_tab(next);
+                        }
+                        Task::none()
+                    }
+                    UnlockedKeyAction::PrevTab => {
+                        if let Some(curr) = self.active_tab
+                            && let Some(prev) = prev_tab_index(curr, self.tabs.len())
+                        {
+                            self.activate_tab(prev);
+                        }
+                        Task::none()
+                    }
+                    UnlockedKeyAction::JumpToTab(idx) => {
+                        if idx < self.tabs.len() {
+                            self.activate_tab(idx);
+                        }
+                        Task::none()
+                    }
+                    UnlockedKeyAction::OpenSearch => {
+                        self.search_open = true;
+                        if let Some(tab) = self.active_tab_ref() {
+                            tab.cursor_cache.clear();
+                        }
+                        operation::focus(search_input_id())
+                    }
+                    UnlockedKeyAction::CloseSearch => self.update(Message::CloseSearch),
                     UnlockedKeyAction::CloseVaultPanel => {
                         self.show_vault_panel = false;
                         self.show_change_password = false;
                         self.clear_change_password_inputs();
+                        if let Some(tab) = self.active_tab_ref() {
+                            tab.cursor_cache.clear();
+                        }
                         Task::none()
                     }
                     UnlockedKeyAction::SearchPrev => {
@@ -998,10 +1212,10 @@ impl RiftApp {
                     UnlockedKeyAction::FocusNext => operation::focus_next(),
                     UnlockedKeyAction::FocusPrevious => operation::focus_previous(),
                     UnlockedKeyAction::SendKey(tk, km) => {
-                        if let Some(term) = &self.terminal {
-                            let mode = term.engine.mode();
+                        if let Some(tab) = self.active_tab_ref() {
+                            let mode = tab.engine.mode();
                             if let Some(bytes) = encode_key(&tk, km, mode) {
-                                self.send_bytes_to_terminal(bytes);
+                                self.send_bytes_to_active_tab(bytes);
                             }
                         }
                         Task::none()
@@ -1010,8 +1224,8 @@ impl RiftApp {
                 }
             }
             Message::CopySelection => {
-                if let Some(term) = &self.terminal
-                    && let Some(selected) = term.engine.selection_to_string()
+                if let Some(tab) = self.active_tab_ref()
+                    && let Some(selected) = tab.engine.selection_to_string()
                     && !selected.is_empty()
                 {
                     return clipboard::write(selected);
@@ -1020,11 +1234,11 @@ impl RiftApp {
             }
             Message::PasteClipboard => clipboard::read().map(Message::ClipboardRead),
             Message::ClipboardRead(Some(text)) => {
-                if let Some(term) = &self.terminal
+                if let Some(tab) = self.active_tab_ref()
                     && !text.is_empty()
                 {
-                    let bytes = encode_paste(&text, term.engine.mode());
-                    self.send_bytes_to_terminal(bytes);
+                    let bytes = encode_paste(&text, tab.engine.mode());
+                    self.send_bytes_to_active_tab(bytes);
                 }
                 Task::none()
             }
@@ -1038,6 +1252,9 @@ impl RiftApp {
             }
             Message::OpenSearch => {
                 self.search_open = true;
+                if let Some(tab) = self.active_tab_ref() {
+                    tab.cursor_cache.clear();
+                }
                 operation::focus(search_input_id())
             }
             Message::CloseSearch => {
@@ -1045,8 +1262,8 @@ impl RiftApp {
                 self.search_matches.clear();
                 self.search_active_match = None;
                 self.search_error = None;
-                if let Some(term) = &self.terminal {
-                    term.cache.clear();
+                if let Some(tab) = self.active_tab_ref() {
+                    tab.clear_all_caches();
                 }
                 Task::none()
             }
@@ -1104,7 +1321,7 @@ impl RiftApp {
     }
 
     pub fn subscription(&self) -> Subscription<Message> {
-        let mut subs = Vec::new();
+        let mut subs = vec![window::close_requests().map(Message::CloseRequested)];
 
         if self.busy {
             subs.push(
@@ -1122,17 +1339,28 @@ impl RiftApp {
                             .map(|_| Message::WatchdogTick),
                     );
                 }
-                if let Some(term) = &self.terminal
-                    && !term.exited
+                // Subscribe ONLY to the single active visible tab, and ONLY while the window
+                // is focused & not minimized. Hidden tabs keep updating their grid offscreen
+                // with zero UI repaints.
+                if let Some(tab) = self.active_tab_ref()
+                    && !tab.exited
+                    && self.power.should_schedule_terminal_redraws(true)
                 {
                     subs.push(Subscription::run_with(
                         TerminalStreamKey {
-                            session_id: term.session_id,
-                            engine: term.engine.clone(),
-                            cancel: term.cancel.clone(),
+                            session_id: tab.session_id,
+                            engine: tab.engine.clone(),
+                            cancel: tab.cancel.clone(),
                         },
                         terminal_redraw_stream,
                     ));
+
+                    if self.power.should_blink_cursor(self.is_terminal_focused()) {
+                        subs.push(
+                            iced::time::every(CURSOR_BLINK_INTERVAL)
+                                .map(|_| Message::CursorBlinkTick),
+                        );
+                    }
                 }
             }
             Screen::Setup | Screen::Locked { .. } => {
@@ -1166,26 +1394,51 @@ impl RiftApp {
                 error: self.error.as_deref(),
             }),
             Screen::Unlocked { meta } => {
-                let terminal_focused =
-                    !self.search_open && !(self.show_vault_panel && self.show_change_password);
-                let terminal_el: Element<'_, Message> = if let Some(term) = &self.terminal {
+                let terminal_focused = self.is_terminal_focused();
+                let cursor_visible = self.power.is_cursor_visible();
+
+                let tab_summaries: Vec<TabSummary> = self
+                    .tabs
+                    .iter()
+                    .enumerate()
+                    .map(|(idx, tab)| TabSummary {
+                        id: tab.session_id,
+                        title: tab.display_title(),
+                        exited: tab.exited,
+                        active: self.active_tab == Some(idx),
+                    })
+                    .collect();
+
+                let terminal_el: Element<'_, Message> = if let Some(tab) = self.active_tab_ref() {
                     TerminalView {
-                        engine: &term.engine,
-                        cache: &term.cache,
+                        engine: &tab.engine,
+                        grid_cache: &tab.grid_cache,
+                        cursor_cache: &tab.cursor_cache,
                         palette: &self.palette,
                         metrics: self.metrics,
                         focused: terminal_focused,
+                        cursor_visible,
                         search_matches: &self.search_matches,
                         active_match: self.search_active_match,
                     }
                     .show(Message::TerminalAction)
                 } else {
-                    container(text("Starting local shell...").size(13))
-                        .width(Length::Fill)
-                        .height(Length::Fill)
-                        .align_x(Alignment::Center)
-                        .align_y(Alignment::Center)
-                        .into()
+                    container(
+                        column![
+                            text("No open terminal tabs").size(16).color(TEXT_MUTED),
+                            button(text("Open Default Shell (Ctrl+Shift+T)").size(13))
+                                .padding([8, 16])
+                                .style(secondary_button_style)
+                                .on_press(Message::NewDefaultTab),
+                        ]
+                        .spacing(12)
+                        .align_x(Alignment::Center),
+                    )
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .align_x(Alignment::Center)
+                    .align_y(Alignment::Center)
+                    .into()
                 };
 
                 unlock::unlocked_view(
@@ -1194,6 +1447,7 @@ impl RiftApp {
                         vault_path: &self.vault_path_display,
                         auto_lock: self.watchdog.timeout,
                         lock_on_sleep: self.watchdog.lock_on_sleep,
+                        sidebar_open: self.sidebar_open,
                         show_vault_panel: self.show_vault_panel,
                         show_change_password: self.show_change_password,
                         current_password: self.current_password.as_str(),
@@ -1204,7 +1458,7 @@ impl RiftApp {
                         status_message: self.status_message.as_deref(),
                         error: self.error.as_deref(),
                         shells: &self.shells,
-                        active_shell_id: self.active_shell_id.as_deref(),
+                        tabs: tab_summaries,
                         search_open: self.search_open,
                         search_query: &self.search_query,
                         search_case_sensitive: self.search_case_sensitive,
@@ -1212,7 +1466,7 @@ impl RiftApp {
                         search_match_count: self.search_matches.len(),
                         search_active_match: self.search_active_match,
                         search_error: self.search_error.as_deref(),
-                        terminal_exited: self.terminal.as_ref().is_some_and(|t| t.exited),
+                        active_tab_exited: self.active_tab_ref().is_some_and(|t| t.exited),
                         terminal_error: self.terminal_error.as_deref(),
                     },
                     terminal_el,
@@ -1224,6 +1478,7 @@ impl RiftApp {
 
 fn spawn_local_terminal(
     session_id: u64,
+    replace_tab_id: Option<u64>,
     shell: ShellProfile,
     cols: usize,
     rows: usize,
@@ -1257,6 +1512,7 @@ fn spawn_local_terminal(
 
     Ok(SpawnedTerminal {
         session_id,
+        replace_tab_id,
         shell,
         pty,
         engine,
@@ -1295,6 +1551,12 @@ fn terminal_redraw_stream(
 #[derive(Debug, PartialEq, Eq)]
 enum UnlockedKeyAction {
     Lock,
+    ToggleSidebar,
+    NewTab,
+    CloseTab,
+    NextTab,
+    PrevTab,
+    JumpToTab(usize),
     OpenSearch,
     CloseSearch,
     CloseVaultPanel,
@@ -1321,6 +1583,51 @@ fn classify_unlocked_key(
         && matches!(key, Key::Character(c) if c.eq_ignore_ascii_case("l"))
     {
         return UnlockedKeyAction::Lock;
+    }
+
+    let is_sidebar_toggle = ((modifiers.control() && modifiers.shift())
+        || (cfg!(target_os = "macos") && modifiers.logo() && !modifiers.shift()))
+        && matches!(key, Key::Character(c) if c.eq_ignore_ascii_case("b"));
+    if is_sidebar_toggle {
+        return UnlockedKeyAction::ToggleSidebar;
+    }
+
+    let is_new_tab = ((modifiers.control() && modifiers.shift())
+        || (cfg!(target_os = "macos") && modifiers.logo() && !modifiers.shift()))
+        && matches!(key, Key::Character(c) if c.eq_ignore_ascii_case("t"));
+    if is_new_tab {
+        return UnlockedKeyAction::NewTab;
+    }
+
+    let is_close_tab = ((modifiers.control() && modifiers.shift())
+        || (cfg!(target_os = "macos") && modifiers.logo() && !modifiers.shift()))
+        && matches!(key, Key::Character(c) if c.eq_ignore_ascii_case("w"));
+    if is_close_tab {
+        return UnlockedKeyAction::CloseTab;
+    }
+
+    if modifiers.control() && *key == Key::Named(Named::Tab) {
+        return if modifiers.shift() {
+            UnlockedKeyAction::PrevTab
+        } else {
+            UnlockedKeyAction::NextTab
+        };
+    }
+
+    if modifiers.control() && !modifiers.shift() && *key == Key::Named(Named::PageDown) {
+        return UnlockedKeyAction::NextTab;
+    }
+    if modifiers.control() && !modifiers.shift() && *key == Key::Named(Named::PageUp) {
+        return UnlockedKeyAction::PrevTab;
+    }
+
+    let jump_modifier = (modifiers.alt() && !modifiers.control())
+        || (cfg!(target_os = "macos") && modifiers.logo() && !modifiers.control());
+    if jump_modifier
+        && let Key::Character(c) = key
+        && let Some(digit) = c.chars().next().filter(|d| ('1'..='9').contains(d))
+    {
+        return UnlockedKeyAction::JumpToTab((digit as u8 - b'1') as usize);
     }
 
     if modifiers.command()
@@ -1383,6 +1690,12 @@ fn classify_unlocked_key(
 }
 
 fn auth_event_filter(event: Event, status: Status, _id: window::Id) -> Option<Message> {
+    match event {
+        Event::Window(window::Event::Focused) => return Some(Message::WindowFocused(true)),
+        Event::Window(window::Event::Unfocused) => return Some(Message::WindowFocused(false)),
+        Event::Window(window::Event::Resized(size)) => return Some(Message::WindowResized(size)),
+        _ => {}
+    }
     if status == Status::Captured {
         return None;
     }
@@ -1403,6 +1716,9 @@ fn auth_event_filter(event: Event, status: Status, _id: window::Id) -> Option<Me
 
 fn unlocked_event_filter(event: Event, status: Status, _id: window::Id) -> Option<Message> {
     match event {
+        Event::Window(window::Event::Focused) => Some(Message::WindowFocused(true)),
+        Event::Window(window::Event::Unfocused) => Some(Message::WindowFocused(false)),
+        Event::Window(window::Event::Resized(size)) => Some(Message::WindowResized(size)),
         Event::Keyboard(keyboard::Event::KeyPressed {
             key,
             modifiers,
@@ -1539,8 +1855,95 @@ mod tests {
     }
 
     #[test]
-    fn key_classifier_routes_terminal_shortcuts_and_isolates_vault_inputs() {
-        // Ctrl+F opens search.
+    fn key_classifier_routes_tabs_sidebar_shortcuts_and_isolates_vault_inputs() {
+        // Tab & sidebar keyboard navigation.
+        assert_eq!(
+            classify_unlocked_key(
+                &Key::Character("t".into()),
+                Modifiers::CTRL | Modifiers::SHIFT,
+                None,
+                false,
+                false,
+                false,
+            ),
+            UnlockedKeyAction::NewTab
+        );
+        assert_eq!(
+            classify_unlocked_key(
+                &Key::Character("w".into()),
+                Modifiers::CTRL | Modifiers::SHIFT,
+                None,
+                false,
+                false,
+                false,
+            ),
+            UnlockedKeyAction::CloseTab
+        );
+        assert_eq!(
+            classify_unlocked_key(
+                &Key::Named(Named::Tab),
+                Modifiers::CTRL,
+                None,
+                false,
+                false,
+                false,
+            ),
+            UnlockedKeyAction::NextTab
+        );
+        assert_eq!(
+            classify_unlocked_key(
+                &Key::Named(Named::Tab),
+                Modifiers::CTRL | Modifiers::SHIFT,
+                None,
+                false,
+                false,
+                false,
+            ),
+            UnlockedKeyAction::PrevTab
+        );
+        assert_eq!(
+            classify_unlocked_key(
+                &Key::Character("3".into()),
+                Modifiers::ALT,
+                None,
+                false,
+                false,
+                false,
+            ),
+            UnlockedKeyAction::JumpToTab(2)
+        );
+        assert_eq!(
+            classify_unlocked_key(
+                &Key::Character("b".into()),
+                Modifiers::CTRL | Modifiers::SHIFT,
+                None,
+                false,
+                false,
+                false,
+            ),
+            UnlockedKeyAction::ToggleSidebar
+        );
+
+        // Ctrl+B (without Shift) passes to terminal so tmux prefix still works!
+        assert_eq!(
+            classify_unlocked_key(
+                &Key::Character("b".into()),
+                Modifiers::CTRL,
+                None,
+                false,
+                false,
+                false,
+            ),
+            UnlockedKeyAction::SendKey(
+                TerminalKey::Char("b".into()),
+                KeyModifiers {
+                    ctrl: true,
+                    ..KeyModifiers::default()
+                }
+            )
+        );
+
+        // Ctrl+F opens search; Ctrl+Shift+L locks vault; Ctrl+L passes to terminal.
         assert_eq!(
             classify_unlocked_key(
                 &Key::Character("f".into()),
@@ -1552,8 +1955,6 @@ mod tests {
             ),
             UnlockedKeyAction::OpenSearch
         );
-
-        // Ctrl+Shift+L locks vault, while Ctrl+L passes to terminal (clear screen).
         assert_eq!(
             classify_unlocked_key(
                 &Key::Character("l".into()),
@@ -1642,6 +2043,15 @@ mod tests {
                 false,
             ),
             UnlockedKeyAction::Paste
+        );
+    }
+
+    #[test]
+    fn truncates_long_tab_titles_cleanly() {
+        assert_eq!(truncate_title("PowerShell 7", 24), "PowerShell 7");
+        assert_eq!(
+            truncate_title("user@very-long-production-hostname:/var/log/nginx", 16),
+            "user@very-long-p…"
         );
     }
 }

@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod power;
 mod views;
 mod widgets;
 
@@ -72,6 +73,7 @@ fn run() -> Result<()> {
         .window(window::Settings {
             size: Size::new(1040.0, 660.0),
             min_size: Some(Size::new(620.0, 440.0)),
+            exit_on_close_request: false,
             ..window::Settings::default()
         })
         .executor::<BoundedTokioExecutor>()

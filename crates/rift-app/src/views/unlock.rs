@@ -6,16 +6,17 @@ use iced::{Alignment, Background, Border, Color, Element, Length, Theme};
 use rift_pty::ShellProfile;
 
 use crate::app::{AutoLockTimeout, LockReason, Message};
+use crate::views::sidebar::{SidebarProps, sidebar_view};
 
-pub const BG_WINDOW: Color = Color::from_rgb(0.075, 0.086, 0.114);
-const BG_CARD: Color = Color::from_rgb(0.106, 0.122, 0.165);
-const BG_INPUT: Color = Color::from_rgb(0.063, 0.075, 0.102);
-const BORDER_SUBTLE: Color = Color::from_rgb(0.176, 0.208, 0.278);
-const TEXT_PRIMARY: Color = Color::from_rgb(0.902, 0.922, 0.961);
-const TEXT_MUTED: Color = Color::from_rgb(0.604, 0.651, 0.741);
-const ACCENT: Color = Color::from_rgb(0.357, 0.557, 0.957);
+pub(crate) const BG_WINDOW: Color = Color::from_rgb(0.075, 0.086, 0.114);
+pub(crate) const BG_CARD: Color = Color::from_rgb(0.106, 0.122, 0.165);
+pub(crate) const BG_INPUT: Color = Color::from_rgb(0.063, 0.075, 0.102);
+pub(crate) const BORDER_SUBTLE: Color = Color::from_rgb(0.176, 0.208, 0.278);
+pub(crate) const TEXT_PRIMARY: Color = Color::from_rgb(0.902, 0.922, 0.961);
+pub(crate) const TEXT_MUTED: Color = Color::from_rgb(0.604, 0.651, 0.741);
+pub(crate) const ACCENT: Color = Color::from_rgb(0.357, 0.557, 0.957);
 const ACCENT_HOVER: Color = Color::from_rgb(0.431, 0.620, 0.980);
-const SUCCESS: Color = Color::from_rgb(0.239, 0.839, 0.549);
+pub(crate) const SUCCESS: Color = Color::from_rgb(0.239, 0.839, 0.549);
 const WARNING: Color = Color::from_rgb(0.949, 0.722, 0.294);
 const DANGER: Color = Color::from_rgb(0.949, 0.420, 0.478);
 
@@ -317,11 +318,19 @@ pub fn lock_view<'a>(props: LockViewProps<'a>) -> Element<'a, Message> {
     centered_card(card_col.into())
 }
 
+pub struct TabSummary {
+    pub id: u64,
+    pub title: String,
+    pub exited: bool,
+    pub active: bool,
+}
+
 pub struct UnlockedViewProps<'a> {
     pub vault_id: &'a str,
     pub vault_path: &'a str,
     pub auto_lock: AutoLockTimeout,
     pub lock_on_sleep: bool,
+    pub sidebar_open: bool,
     pub show_vault_panel: bool,
     pub show_change_password: bool,
     pub current_password: &'a str,
@@ -332,7 +341,7 @@ pub struct UnlockedViewProps<'a> {
     pub status_message: Option<&'a str>,
     pub error: Option<&'a str>,
     pub shells: &'a [ShellProfile],
-    pub active_shell_id: Option<&'a str>,
+    pub tabs: Vec<TabSummary>,
     pub search_open: bool,
     pub search_query: &'a str,
     pub search_case_sensitive: bool,
@@ -340,7 +349,7 @@ pub struct UnlockedViewProps<'a> {
     pub search_match_count: usize,
     pub search_active_match: Option<usize>,
     pub search_error: Option<&'a str>,
-    pub terminal_exited: bool,
+    pub active_tab_exited: bool,
     pub terminal_error: Option<&'a str>,
 }
 
@@ -351,41 +360,72 @@ pub fn unlocked_view<'a>(
     let short_id: String = props.vault_id.chars().take(12).collect();
     let spinner = SPINNER_FRAMES[props.spinner_tick % SPINNER_FRAMES.len()];
 
-    let mut shell_row: Row<'a, Message> = Row::new().spacing(6).align_y(Alignment::Center);
-    for shell in props.shells {
-        let is_active = props.active_shell_id == Some(shell.id.as_str());
-        let id = shell.id.clone();
-        shell_row = shell_row.push(
-            button(text(&shell.label).size(12))
-                .padding([5, 10])
-                .style(move |theme, status| {
-                    if is_active {
-                        primary_button_style(theme, status)
-                    } else {
-                        secondary_button_style(theme, status)
-                    }
-                })
-                .on_press(Message::SelectShell(id)),
+    let mut tab_strip: Row<'a, Message> = Row::new().spacing(4).align_y(Alignment::Center);
+
+    if !props.sidebar_open {
+        tab_strip = tab_strip.push(
+            button(text("»").size(13).color(TEXT_PRIMARY))
+                .padding([5, 9])
+                .style(secondary_button_style)
+                .on_press(Message::ToggleSidebar),
         );
     }
 
-    let toolbar = container(
-        row![
-            text("RiftSSH").size(16).color(TEXT_PRIMARY),
-            container(text("UNLOCKED").size(10).color(BG_WINDOW))
-                .padding([2, 6])
-                .style(|_| container::Style {
-                    background: Some(Background::Color(SUCCESS)),
+    for (idx, tab) in props.tabs.iter().enumerate() {
+        let is_active = tab.active;
+        let tab_id = tab.id;
+        let label = if tab.exited {
+            format!("{} (exited)", tab.title)
+        } else {
+            tab.title.clone()
+        };
+
+        let select_btn =
+            button(
+                text(label)
+                    .size(12)
+                    .color(if is_active { TEXT_PRIMARY } else { TEXT_MUTED }),
+            )
+            .padding([5, 10])
+            .style(move |theme, status| tab_button_style(theme, status, is_active))
+            .on_press(Message::SwitchTab(idx));
+
+        let close_btn = button(text("×").size(12).color(TEXT_MUTED))
+            .padding([5, 7])
+            .style(move |theme, status| tab_close_style(theme, status, is_active))
+            .on_press(Message::CloseTab(tab_id));
+
+        tab_strip = tab_strip.push(
+            container(row![select_btn, close_btn].align_y(Alignment::Center)).style(move |_| {
+                container::Style {
+                    background: Some(Background::Color(if is_active {
+                        BG_WINDOW
+                    } else {
+                        BG_INPUT
+                    })),
                     border: Border {
-                        radius: 4.0.into(),
-                        ..Border::default()
+                        color: if is_active { ACCENT } else { BORDER_SUBTLE },
+                        width: 1.0,
+                        radius: 6.0.into(),
                     },
                     ..container::Style::default()
-                }),
-            Space::new().width(6),
-            shell_row,
+                }
+            }),
+        );
+    }
+
+    tab_strip = tab_strip.push(
+        button(text("+").size(13).color(TEXT_PRIMARY))
+            .padding([5, 10])
+            .style(secondary_button_style)
+            .on_press(Message::NewDefaultTab),
+    );
+
+    let tab_bar = container(
+        row![
+            tab_strip,
             Space::new().width(Length::Fill),
-            button(text("Find (Ctrl+F)").size(12))
+            button(text("Find").size(12))
                 .padding([5, 10])
                 .style(move |theme, status| {
                     if props.search_open {
@@ -395,39 +435,32 @@ pub fn unlocked_view<'a>(
                     }
                 })
                 .on_press(Message::ToggleSearch),
-            button(
-                text(if props.show_vault_panel {
-                    "Hide Vault"
-                } else {
-                    "Vault"
+            button(text("Vault").size(12))
+                .padding([5, 10])
+                .style(move |theme, status| {
+                    if props.show_vault_panel {
+                        primary_button_style(theme, status)
+                    } else {
+                        secondary_button_style(theme, status)
+                    }
                 })
-                .size(12)
-            )
-            .padding([5, 10])
-            .style(move |theme, status| {
-                if props.show_vault_panel {
-                    primary_button_style(theme, status)
-                } else {
-                    secondary_button_style(theme, status)
-                }
-            })
-            .on_press(Message::ToggleVaultPanel),
+                .on_press(Message::ToggleVaultPanel),
             button(text("Lock").size(12).color(TEXT_PRIMARY))
                 .padding([5, 10])
                 .style(secondary_button_style)
                 .on_press(Message::LockNow),
         ]
-        .spacing(8)
+        .spacing(6)
         .align_y(Alignment::Center),
     )
     .width(Length::Fill)
-    .padding([8, 12])
+    .padding([6, 10])
     .style(|_| container::Style {
         background: Some(Background::Color(BG_CARD)),
         ..container::Style::default()
     });
 
-    let mut root: Column<'a, Message> = column![toolbar, rule::horizontal(1)];
+    let mut main_col: Column<'a, Message> = column![tab_bar, rule::horizontal(1)];
 
     if props.show_vault_panel {
         let timeout_btn = |label: &'static str, value: AutoLockTimeout| {
@@ -567,7 +600,7 @@ pub fn unlocked_view<'a>(
             security_col = security_col.push(error_banner(err));
         }
 
-        root = root
+        main_col = main_col
             .push(
                 container(security_col)
                     .width(Length::Fill)
@@ -649,11 +682,11 @@ pub fn unlocked_view<'a>(
             ..container::Style::default()
         });
 
-        root = root.push(search_bar).push(rule::horizontal(1));
+        main_col = main_col.push(search_bar).push(rule::horizontal(1));
     }
 
     if let Some(err) = props.terminal_error {
-        root = root.push(
+        main_col = main_col.push(
             container(
                 row![
                     text(format!("Terminal error: {err}"))
@@ -663,7 +696,7 @@ pub fn unlocked_view<'a>(
                     button(text("Retry").size(12))
                         .padding([5, 10])
                         .style(primary_button_style)
-                        .on_press(Message::RestartTerminal),
+                        .on_press(Message::RestartActiveTab),
                 ]
                 .spacing(10)
                 .align_y(Alignment::Center),
@@ -675,8 +708,8 @@ pub fn unlocked_view<'a>(
                 ..container::Style::default()
             }),
         );
-    } else if props.terminal_exited {
-        root = root.push(
+    } else if props.active_tab_exited {
+        main_col = main_col.push(
             container(
                 row![
                     text("Local shell session exited.")
@@ -686,7 +719,7 @@ pub fn unlocked_view<'a>(
                     button(text("Restart Shell").size(12))
                         .padding([5, 10])
                         .style(primary_button_style)
-                        .on_press(Message::RestartTerminal),
+                        .on_press(Message::RestartActiveTab),
                 ]
                 .spacing(10)
                 .align_y(Alignment::Center),
@@ -700,16 +733,34 @@ pub fn unlocked_view<'a>(
         );
     }
 
-    root = root.push(terminal_element);
+    main_col = main_col.push(terminal_element);
 
-    container(root)
+    let main_pane = container(main_col)
         .width(Length::Fill)
         .height(Length::Fill)
         .style(|_| container::Style {
             background: Some(Background::Color(BG_WINDOW)),
             ..container::Style::default()
-        })
+        });
+
+    let layout: Element<'a, Message> = if props.sidebar_open {
+        row![
+            sidebar_view(SidebarProps {
+                shells: props.shells,
+                open_tab_count: props.tabs.len(),
+                show_vault_panel: props.show_vault_panel,
+            }),
+            rule::vertical(1),
+            main_pane,
+        ]
+        .width(Length::Fill)
+        .height(Length::Fill)
         .into()
+    } else {
+        main_pane.into()
+    };
+
+    layout
 }
 
 fn centered_card<'a>(content: Element<'a, Message>) -> Element<'a, Message> {
@@ -809,7 +860,7 @@ fn primary_button_style(_theme: &Theme, status: button::Status) -> button::Style
     }
 }
 
-fn secondary_button_style(_theme: &Theme, status: button::Status) -> button::Style {
+pub(crate) fn secondary_button_style(_theme: &Theme, status: button::Status) -> button::Style {
     let bg = match status {
         button::Status::Hovered => Color::from_rgb(0.157, 0.184, 0.247),
         _ => BG_INPUT,
@@ -821,6 +872,35 @@ fn secondary_button_style(_theme: &Theme, status: button::Status) -> button::Sty
             color: BORDER_SUBTLE,
             width: 1.0,
             radius: 6.0.into(),
+        },
+        ..button::Style::default()
+    }
+}
+
+fn tab_button_style(_theme: &Theme, status: button::Status, active: bool) -> button::Style {
+    let bg = match status {
+        button::Status::Hovered if !active => Color::from_rgb(0.145, 0.169, 0.224),
+        _ => Color::TRANSPARENT,
+    };
+    button::Style {
+        background: Some(Background::Color(bg)),
+        text_color: if active { TEXT_PRIMARY } else { TEXT_MUTED },
+        border: Border::default(),
+        ..button::Style::default()
+    }
+}
+
+fn tab_close_style(_theme: &Theme, status: button::Status, _active: bool) -> button::Style {
+    let (bg, fg) = match status {
+        button::Status::Hovered => (Color::from_rgb(0.28, 0.16, 0.19), DANGER),
+        _ => (Color::TRANSPARENT, TEXT_MUTED),
+    };
+    button::Style {
+        background: Some(Background::Color(bg)),
+        text_color: fg,
+        border: Border {
+            radius: 4.0.into(),
+            ..Border::default()
         },
         ..button::Style::default()
     }
