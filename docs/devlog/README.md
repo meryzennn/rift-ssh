@@ -21,6 +21,7 @@ This directory tracks development progress on a per-task basis. Every task or mi
 | 2026-12-07 | Spike: `iced 0.14` + `alacritty_terminal` + ConPTY RAM/CPU budget (`#9`) | [2026-12-07-spike-iced-term-budget.md](2026-12-07-spike-iced-term-budget.md) |
 | 2026-12-07 | Adopt `tiny-skia` default renderer & `BoundedTokioExecutor` | [2026-12-07-tiny-skia-default-renderer.md](2026-12-07-tiny-skia-default-renderer.md) |
 | 2026-12-07 | Implement `rift-crypto` (Argon2id, XChaCha20-Poly1305, Zeroizing) (`#11`) | [2026-12-07-implement-rift-crypto.md](2026-12-07-implement-rift-crypto.md) |
+| 2026-12-07 | Implement `rift-vault` (`rusqlite` `bundled`, pragmas, migrations, lifecycle) (`#12`) | [2026-12-07-implement-rift-vault.md](2026-12-07-implement-rift-vault.md) |
 
 ## Entry Format
 
